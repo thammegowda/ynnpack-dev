@@ -6,6 +6,7 @@
 #ifndef XNNPACK_YNNPACK_COMPOSITES_COMPOSITES_INTERNAL_H_
 #define XNNPACK_YNNPACK_COMPOSITES_COMPOSITES_INTERNAL_H_
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -62,6 +63,16 @@ inline void prefetch_l1(const void* ptr) noexcept {
 #else
     (void)ptr;
 #endif
+}
+
+// Visible keys [*begin, *end) within [0, keys) for a query at absolute position `query_position`, where key k is cache
+// slot key_start + k. A positive window keeps only the last `window` positions.
+inline void causal_key_range(size_t key_start, size_t keys, int32_t query_position, size_t window, size_t* begin,
+                             size_t* end) noexcept {
+    const int64_t last = static_cast<int64_t>(query_position) - static_cast<int64_t>(key_start);
+    *end = last < 0 ? 0 : std::min(keys, static_cast<size_t>(last) + 1);
+    *begin =
+        window > 0 && last >= static_cast<int64_t>(window) ? std::min(*end, static_cast<size_t>(last) + 1 - window) : 0;
 }
 
 // --- blockwise_linear variants (x86, neon) ---
@@ -255,6 +266,10 @@ size_t arch_accumulate_i8_value_f32(size_t size, const int8_t* value, int32_t ze
                                     float* output) noexcept;
 bool arch_dot_f32_lanes8(const float* left, const float* right, size_t count, float* out_sum) noexcept;
 size_t arch_accumulate_weighted_f32(float* dst, const float* src, float weight, size_t count) noexcept;
+bool arch_dot_f32_i8_grouped(const float* query, const int8_t* key, const float* scales, size_t group, size_t count,
+                             float* out_sum) noexcept;
+bool arch_dot_f32_bf16(const float* query, const uint16_t* key, size_t count, float* out_sum) noexcept;
+size_t arch_accumulate_bf16_value_f32(size_t size, const uint16_t* value, float weight, float* output) noexcept;
 #else
 inline bool arch_accumulate_grouped_value(size_t, const int8_t*, int32_t, float, const float*, size_t, size_t, float*,
                                           size_t) noexcept {
@@ -271,6 +286,11 @@ inline size_t arch_scale_f32(size_t, float, float*) noexcept { return 0; }
 inline size_t arch_accumulate_i8_value_f32(size_t, const int8_t*, int32_t, float, float, float*) noexcept { return 0; }
 inline bool arch_dot_f32_lanes8(const float*, const float*, size_t, float*) noexcept { return false; }
 inline size_t arch_accumulate_weighted_f32(float*, const float*, float, size_t) noexcept { return 0; }
+inline bool arch_dot_f32_i8_grouped(const float*, const int8_t*, const float*, size_t, size_t, float*) noexcept {
+    return false;
+}
+inline bool arch_dot_f32_bf16(const float*, const uint16_t*, size_t, float*) noexcept { return false; }
+inline size_t arch_accumulate_bf16_value_f32(size_t, const uint16_t*, float, float*) noexcept { return 0; }
 #endif
 
 #if defined(YNN_COMPOSITES_ACCELERATE)

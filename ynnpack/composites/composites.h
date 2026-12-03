@@ -11,6 +11,7 @@
 #include <new>
 
 #include "ynnpack/composites/hnsw.h"
+#include "ynnpack/composites/vq_linear.h"
 #include "ynnpack/include/ynnpack.h"
 
 namespace ynn {
@@ -41,6 +42,11 @@ struct quantized_attention_f32_params {
     float scale;
     blockwise_quantization_f32_params key_quantization;
     blockwise_quantization_f32_params value_quantization;
+    // Causal attention ignores the mask: query i sees cache slots up to query_positions[i] (required), and only the
+    // last causal_window of them when nonzero.
+    bool causal = false;
+    size_t causal_window = 0;
+    const int32_t* query_positions = nullptr;
 };
 
 size_t quantized_attention_f32_scratch_size(const quantized_attention_f32_params& params);
@@ -64,13 +70,23 @@ struct attention_f32_params {
     size_t mask_query_stride;
     size_t mask_key_stride;
     float scale;
+    // Same meaning as in quantized_attention_f32_params.
+    bool causal = false;
+    size_t causal_window = 0;
+    const int32_t* query_positions = nullptr;
+    // Cache element format: F32 by default; BF16 when kv_bf16 is true; INT8 with per-row F32 scales
+    // ([rows, key_value_heads * head_dim / scale_group]) when key_scales/value_scales are set.
+    const float* key_scales = nullptr;
+    const float* value_scales = nullptr;
+    size_t scale_group = 0;
+    bool kv_bf16 = false;
 };
 
 size_t attention_f32_work_items(const attention_f32_params& params);
 size_t attention_f32_scratch_size(const attention_f32_params& params);
-void attention_f32(const attention_f32_params& params, const float* query, const float* key, const float* value,
+void attention_f32(const attention_f32_params& params, const float* query, const void* key, const void* value,
                    const float* mask, float* output, size_t item_start, size_t item_end, float* scratch);
-void attention_prefill_f32(const attention_f32_params& params, const float* query, const float* key, const float* value,
+void attention_prefill_f32(const attention_f32_params& params, const float* query, const void* key, const void* value,
                            const float* mask, float* output);
 
 bool is_blockwise_linear_supported(int32_t bits);
