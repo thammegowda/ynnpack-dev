@@ -28,7 +28,6 @@ void quantized_attention_prefill_f32(const quantized_attention_f32_params& param
 namespace {
 
 constexpr size_t QUERY_BLOCK_SIZE = 8;
-constexpr size_t ATTENTION_PAGE_SIZE = 256;
 
 size_t block_count(size_t width, const blockwise_quantization_f32_params& quantization) {
     if (quantization.block_size == 0) {
@@ -126,61 +125,57 @@ void compute_row(const quantized_attention_f32_params& params, const float* quer
                              query_index * params.mask_query_stride;
     float sum = 0.0f;
     float maximum = -std::numeric_limits<float>::infinity();
-    const size_t padded_key_length =
-        (params.key_length + ATTENTION_PAGE_SIZE - 1) / ATTENTION_PAGE_SIZE * ATTENTION_PAGE_SIZE;
-
-    for (size_t page_start = 0; page_start < padded_key_length; page_start += ATTENTION_PAGE_SIZE) {
-        const size_t page_end = std::min(page_start + ATTENTION_PAGE_SIZE, padded_key_length);
-        for (size_t token = page_start; token < page_end; ++token) {
-            if (token >= params.key_length) {
-                continue;
-            }
-            const float mask_value = mask == nullptr ? 0.0f : mask[mask_base + token * params.mask_key_stride];
-            if (mask_value == -std::numeric_limits<float>::infinity()) {
-                continue;
-            }
-
-            const size_t key_offset = key_base + (params.key_start + token) * key_sequence_stride;
-            float score = 0.0f;
-            for (size_t query_block = 0; query_block < query_blocks; ++query_block) {
-                const size_t query_start = query_block * QUERY_BLOCK_SIZE;
-                const size_t query_end = std::min(params.head_dim, query_start + QUERY_BLOCK_SIZE);
-                for (size_t channel_start = query_start; channel_start < query_end;) {
-                    const size_t key_block = channel_start / params.key_quantization.block_size;
-                    const size_t channel_end =
-                        std::min(query_end, (key_block + 1) * params.key_quantization.block_size);
-                    const int32_t dot = dot_i8(channel_end - channel_start, quantized_query + channel_start,
-                                               key + key_offset + channel_start, query_zero_points[query_block],
-                                               params.key_quantization.zero_points[key_block]);
-                    score +=
-                        static_cast<float>(dot) * query_scales[query_block] * params.key_quantization.scales[key_block];
-                    channel_start = channel_end;
-                }
-            }
-            score = score * params.scale + mask_value;
-
-            const float old_maximum = maximum;
-            float output_scale = 1.0f;
-            float weight = 1.0f;
-            if (score > maximum) {
-                maximum = score;
-                output_scale = std::exp(old_maximum - maximum);
-                scale_output(params.head_dim, output_scale, output);
-            } else {
-                weight = std::exp(score - maximum);
-            }
-
-            const size_t value_offset = key_base + (params.key_start + token) * key_sequence_stride;
-            for (size_t block = 0; block < block_count(params.head_dim, params.value_quantization); ++block) {
-                const size_t channel_start = block * params.value_quantization.block_size;
-                const size_t channel_end =
-                    std::min(params.head_dim, channel_start + params.value_quantization.block_size);
-                accumulate_value(channel_end - channel_start, value + value_offset + channel_start,
-                                 params.value_quantization.zero_points[block], params.value_quantization.scales[block],
-                                 weight, output + channel_start);
-            }
-            sum = sum * output_scale + weight;
+    size_t key_begin = 0;
+    size_t key_end = params.key_length;
+    if (params.causal) {
+        detail::causal_key_range(params.key_start, params.key_length, params.query_positions[query_index],
+                                 params.causal_window, &key_begin, &key_end);
+        mask = nullptr;
+    }
+    for (size_t token = key_begin; token < key_end; ++token) {
+        const float mask_value = mask == nullptr ? 0.0f : mask[mask_base + token * params.mask_key_stride];
+        if (mask_value == -std::numeric_limits<float>::infinity()) {
+            continue;
         }
+
+        const size_t key_offset = key_base + (params.key_start + token) * key_sequence_stride;
+        float score = 0.0f;
+        for (size_t query_block = 0; query_block < query_blocks; ++query_block) {
+            const size_t query_start = query_block * QUERY_BLOCK_SIZE;
+            const size_t query_end = std::min(params.head_dim, query_start + QUERY_BLOCK_SIZE);
+            for (size_t channel_start = query_start; channel_start < query_end;) {
+                const size_t key_block = channel_start / params.key_quantization.block_size;
+                const size_t channel_end = std::min(query_end, (key_block + 1) * params.key_quantization.block_size);
+                const int32_t dot = dot_i8(channel_end - channel_start, quantized_query + channel_start,
+                                           key + key_offset + channel_start, query_zero_points[query_block],
+                                           params.key_quantization.zero_points[key_block]);
+                score +=
+                    static_cast<float>(dot) * query_scales[query_block] * params.key_quantization.scales[key_block];
+                channel_start = channel_end;
+            }
+        }
+        score = score * params.scale + mask_value;
+
+        const float old_maximum = maximum;
+        float output_scale = 1.0f;
+        float weight = 1.0f;
+        if (score > maximum) {
+            maximum = score;
+            output_scale = std::exp(old_maximum - maximum);
+            scale_output(params.head_dim, output_scale, output);
+        } else {
+            weight = std::exp(score - maximum);
+        }
+
+        const size_t value_offset = key_base + (params.key_start + token) * key_sequence_stride;
+        for (size_t block = 0; block < block_count(params.head_dim, params.value_quantization); ++block) {
+            const size_t channel_start = block * params.value_quantization.block_size;
+            const size_t channel_end = std::min(params.head_dim, channel_start + params.value_quantization.block_size);
+            accumulate_value(channel_end - channel_start, value + value_offset + channel_start,
+                             params.value_quantization.zero_points[block], params.value_quantization.scales[block],
+                             weight, output + channel_start);
+        }
+        sum = sum * output_scale + weight;
     }
     scale_output(params.head_dim, sum == 0.0f ? 0.0f : 1.0f / sum, output);
 }
@@ -251,9 +246,66 @@ inline void accumulate_weighted_f32(float* dst, const float* src, float weight, 
     }
 }
 
+// Key or value cache rows: F32, or INT8 codes with one scale per `group` channels. Offsets are element indices of a
+// head's first channel, so they stay aligned to scale groups.
+struct cache_rows {
+    const void* data;
+    const float* scales;
+    size_t group;
+
+    float dot(const float* query, size_t offset, size_t count) const {
+        if (scales == nullptr) return dot_f32_lanes8(query, static_cast<const float*>(data) + offset, count);
+        const auto* codes = static_cast<const int8_t*>(data) + offset;
+        const float* row_scales = scales + offset / group;
+        float sum = 0.0f;
+        if (detail::arch_dot_f32_i8_grouped(query, codes, row_scales, group, count, &sum)) return sum;
+        for (size_t start = 0; start < count; start += group) {
+            float partial = 0.0f;
+            for (size_t index = start; index < start + group; ++index) {
+                partial += query[index] * static_cast<float>(codes[index]);
+            }
+            sum += row_scales[start / group] * partial;
+        }
+        return sum;
+    }
+
+    void accumulate(float* output, size_t offset, float weight, size_t count) const {
+        if (scales == nullptr) {
+            accumulate_weighted_f32(output, static_cast<const float*>(data) + offset, weight, count);
+            return;
+        }
+        const auto* codes = static_cast<const int8_t*>(data) + offset;
+        const float* row_scales = scales + offset / group;
+        for (size_t start = 0; start < count; start += group) {
+            accumulate_value(group, codes + start, 0, row_scales[start / group], weight, output + start);
+        }
+    }
+
+    void load(float* output, size_t offset, size_t count) const {
+        if (scales == nullptr) {
+            std::memcpy(output, static_cast<const float*>(data) + offset, count * sizeof(float));
+            return;
+        }
+        const auto* codes = static_cast<const int8_t*>(data) + offset;
+        const float* row_scales = scales + offset / group;
+        for (size_t start = 0; start < count; start += group) {
+            const float scale = row_scales[start / group];
+            for (size_t index = start; index < start + group; ++index) {
+                output[index] = scale * static_cast<float>(codes[index]);
+            }
+        }
+    }
+};
+
+bool valid_cache_scales(const attention_f32_params& params) {
+    if (params.key_scales == nullptr && params.value_scales == nullptr) return true;
+    return params.key_scales != nullptr && params.value_scales != nullptr && params.scale_group != 0 &&
+           params.head_dim % params.scale_group == 0;
+}
+
 bool is_single_gqa8_step(const attention_f32_params& params) {
     return params.batch_size == 1 && params.query_length == 1 && params.key_value_heads == 1 &&
-           params.query_heads == 8 && params.mask_head_stride == 0;
+           params.query_heads == 8 && params.mask_head_stride == 0 && params.key_scales == nullptr;
 }
 
 } // namespace
@@ -268,10 +320,10 @@ size_t attention_f32_scratch_size(const attention_f32_params& params) {
     return (is_single_gqa8_step(params) ? 2 : 1) * keys;
 }
 
-void attention_f32(const attention_f32_params& params, const float* query, const float* key_data,
-                   const float* value_data, const float* mask, float* output_data, size_t item_start, size_t item_end,
-                   float* scratch) {
-    if (params.query_heads == 0 || params.key_value_heads == 0 || params.query_heads % params.key_value_heads != 0) {
+void attention_f32(const attention_f32_params& params, const float* query, const void* key_data, const void* value_data,
+                   const float* mask, float* output_data, size_t item_start, size_t item_end, float* scratch) {
+    if (params.query_heads == 0 || params.key_value_heads == 0 || params.query_heads % params.key_value_heads != 0 ||
+        !valid_cache_scales(params)) {
         return;
     }
     const size_t rows = params.query_length;
@@ -282,14 +334,22 @@ void attention_f32(const attention_f32_params& params, const float* query, const
     const size_t kv_width = key_heads * head_width;
     const size_t group_size = heads / key_heads;
     const size_t keys = params.key_length ? params.key_length : params.total_keys;
+    if (params.causal) mask = nullptr;
 
     if (is_single_gqa8_step(params)) {
         item_end = std::min<size_t>(item_end, 4);
         if (item_start >= item_end) return;
-        const float* k_base = key_data + params.key_start * head_width;
-        const float* v_base = value_data + params.key_start * head_width;
+        const float* k_base = static_cast<const float*>(key_data) + params.key_start * head_width;
+        const float* v_base = static_cast<const float*>(value_data) + params.key_start * head_width;
         size_t active_keys = keys;
-        if (mask != nullptr) {
+        if (params.causal) {
+            size_t first = 0;
+            detail::causal_key_range(params.key_start, keys, params.query_positions[0], params.causal_window, &first,
+                                     &active_keys);
+            k_base += first * head_width;
+            v_base += first * head_width;
+            active_keys -= first;
+        } else if (mask != nullptr) {
             while (active_keys > 0 && mask[(active_keys - 1) * params.mask_key_stride] <= -1e8f) --active_keys;
         }
         for (size_t item = item_start; item < item_end; ++item) {
@@ -347,6 +407,8 @@ void attention_f32(const attention_f32_params& params, const float* query, const
         return;
     }
 
+    const cache_rows keys_in{key_data, params.key_scales, params.scale_group};
+    const cache_rows values_in{value_data, params.value_scales, params.scale_group};
     const size_t items = params.batch_size * rows * heads;
     item_end = std::min(item_end, items);
     for (size_t item = item_start; item < item_end; ++item) {
@@ -355,15 +417,18 @@ void attention_f32(const attention_f32_params& params, const float* query, const
         const size_t sample = item / (rows * heads);
         const size_t kv_head = head / group_size;
         const float* q = query + (sample * rows + row) * width + head * head_width;
-        const float* k =
-            key_data + sample * params.key_batch_stride + (params.key_start * key_heads + kv_head) * head_width;
-        const float* v =
-            value_data + sample * params.key_batch_stride + (params.key_start * key_heads + kv_head) * head_width;
+        size_t kv_offset = sample * params.key_batch_stride + (params.key_start * key_heads + kv_head) * head_width;
         const float* bias = mask != nullptr ? mask + sample * params.mask_batch_stride +
                                                   head * params.mask_head_stride + row * params.mask_query_stride
                                             : nullptr;
         size_t active_keys = keys;
-        if (bias != nullptr) {
+        if (params.causal) {
+            size_t first = 0;
+            detail::causal_key_range(params.key_start, keys, params.query_positions[row], params.causal_window, &first,
+                                     &active_keys);
+            kv_offset += first * kv_width;
+            active_keys -= first;
+        } else if (bias != nullptr) {
             while (active_keys > 0 && bias[(active_keys - 1) * params.mask_key_stride] <= -1e8f) --active_keys;
         }
         if (active_keys == 0) {
@@ -377,7 +442,7 @@ void attention_f32(const attention_f32_params& params, const float* query, const
                 scratch[k_idx] = -std::numeric_limits<float>::infinity();
                 continue;
             }
-            scratch[k_idx] = dot_f32_lanes8(q, k + k_idx * kv_width, head_width) * params.scale + b;
+            scratch[k_idx] = keys_in.dot(q, kv_offset + k_idx * kv_width, head_width) * params.scale + b;
             largest = std::max(largest, scratch[k_idx]);
         }
         float total = 0.0f;
@@ -392,14 +457,15 @@ void attention_f32(const attention_f32_params& params, const float* query, const
         for (size_t k_idx = 0; k_idx < active_keys; ++k_idx) {
             if (scratch[k_idx] == 0.0f) continue;
             const float weight = scratch[k_idx] * inv_total;
-            accumulate_weighted_f32(out, v + k_idx * kv_width, weight, head_width);
+            values_in.accumulate(out, kv_offset + k_idx * kv_width, weight, head_width);
         }
     }
 }
 
-void attention_prefill_f32(const attention_f32_params& params, const float* query_data, const float* key_data,
-                           const float* value_data, const float* mask, float* output_data) {
-    if (params.query_heads == 0 || params.key_value_heads == 0 || params.query_heads % params.key_value_heads != 0) {
+void attention_prefill_f32(const attention_f32_params& params, const float* query_data, const void* key_data,
+                           const void* value_data, const float* mask, float* output_data) {
+    if (params.query_heads == 0 || params.key_value_heads == 0 || params.query_heads % params.key_value_heads != 0 ||
+        !valid_cache_scales(params)) {
         return;
     }
     const size_t batch = params.batch_size;
@@ -423,8 +489,10 @@ void attention_prefill_f32(const attention_f32_params& params, const float* quer
         std::vector<float> out_buf;
     };
     thread_local PrefillScratch tls;
+    // Each key/value head is gathered (and INT8 dequantized) into contiguous F32 rows for the GEMMs.
+    const bool gather = key_heads > 1 || params.key_scales != nullptr;
     tls.q_buf.resize(q_group_rows * head_width);
-    if (key_heads > 1) {
+    if (gather) {
         tls.k_buf.resize(keys * head_width);
         tls.v_buf.resize(keys * head_width);
     }
@@ -449,16 +517,16 @@ void attention_prefill_f32(const attention_f32_params& params, const float* quer
             }
         }
 
-        const float* k_src =
-            key_data + sample * params.key_batch_stride + (params.key_start * key_heads + kv_head) * head_width;
-        const float* v_src =
-            value_data + sample * params.key_batch_stride + (params.key_start * key_heads + kv_head) * head_width;
-        const float* k_mat = k_src;
-        const float* v_mat = v_src;
-        if (key_heads > 1) {
+        const size_t kv_offset =
+            sample * params.key_batch_stride + (params.key_start * key_heads + kv_head) * head_width;
+        const float* k_mat = static_cast<const float*>(key_data) + kv_offset;
+        const float* v_mat = static_cast<const float*>(value_data) + kv_offset;
+        if (gather) {
+            const cache_rows keys_in{key_data, params.key_scales, params.scale_group};
+            const cache_rows values_in{value_data, params.value_scales, params.scale_group};
             for (size_t t = 0; t < keys; ++t) {
-                std::memcpy(k_buf.data() + t * head_width, k_src + t * kv_width, head_width * sizeof(float));
-                std::memcpy(v_buf.data() + t * head_width, v_src + t * kv_width, head_width * sizeof(float));
+                keys_in.load(k_buf.data() + t * head_width, kv_offset + t * kv_width, head_width);
+                values_in.load(v_buf.data() + t * head_width, kv_offset + t * kv_width, head_width);
             }
             k_mat = k_buf.data();
             v_mat = v_buf.data();
@@ -496,6 +564,20 @@ void attention_prefill_f32(const attention_f32_params& params, const float* quer
                 const size_t r = row_idx % rows;
                 const size_t head = first_q_head + gh;
                 float* s_row = scores.data() + row_idx * keys;
+                if (params.causal) {
+                    size_t key_begin = 0;
+                    size_t key_end = 0;
+                    detail::causal_key_range(params.key_start, keys, params.query_positions[r], params.causal_window,
+                                             &key_begin, &key_end);
+                    if (key_begin >= key_end) {
+                        std::fill_n(s_row, keys, 0.0f);
+                    } else {
+                        softmax_f32(1, key_end - key_begin, false, s_row + key_begin, s_row + key_begin, 0, 1);
+                        if (key_begin > 0) std::fill_n(s_row, key_begin, 0.0f);
+                        if (key_end < keys) std::fill_n(s_row + key_end, keys - key_end, 0.0f);
+                    }
+                    continue;
+                }
                 if (mask != nullptr) {
                     const float* m_row = mask + sample * params.mask_batch_stride + head * params.mask_head_stride +
                                          r * params.mask_query_stride;

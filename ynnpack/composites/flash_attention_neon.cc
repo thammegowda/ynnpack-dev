@@ -115,4 +115,25 @@ size_t arch_accumulate_weighted_f32(float* dst, const float* src, float weight, 
     return index;
 }
 
+bool arch_dot_f32_i8_grouped(const float* query, const int8_t* key, const float* scales, size_t group, size_t count,
+                             float* out_sum) noexcept {
+    if (group % 16 != 0 || count % group != 0) return false;
+    float32x4_t total = vdupq_n_f32(0.0f);
+    for (size_t start = 0; start < count; start += group) {
+        float32x4_t acc0 = vdupq_n_f32(0.0f), acc1 = vdupq_n_f32(0.0f);
+        for (size_t index = start; index < start + group; index += 16) {
+            const int8x16_t codes = vld1q_s8(key + index);
+            const int16x8_t low = vmovl_s8(vget_low_s8(codes));
+            const int16x8_t high = vmovl_high_s8(codes);
+            acc0 = vfmaq_f32(acc0, vld1q_f32(query + index), vcvtq_f32_s32(vmovl_s16(vget_low_s16(low))));
+            acc1 = vfmaq_f32(acc1, vld1q_f32(query + index + 4), vcvtq_f32_s32(vmovl_high_s16(low)));
+            acc0 = vfmaq_f32(acc0, vld1q_f32(query + index + 8), vcvtq_f32_s32(vmovl_s16(vget_low_s16(high))));
+            acc1 = vfmaq_f32(acc1, vld1q_f32(query + index + 12), vcvtq_f32_s32(vmovl_high_s16(high)));
+        }
+        total = vfmaq_n_f32(total, vaddq_f32(acc0, acc1), scales[start / group]);
+    }
+    *out_sum = vaddvq_f32(total);
+    return true;
+}
+
 } // namespace ynn::detail
