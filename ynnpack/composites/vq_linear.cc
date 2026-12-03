@@ -1,6 +1,8 @@
 #include "ynnpack/composites/vq_linear.h"
+#include "ynnpack/composites/composites_internal.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -186,6 +188,9 @@ const SoaCodebook& soa_codebook(int32_t dim) {
     return dim == 3 ? kSoa3 : kSoa4;
 }
 
+// The butterflies pair element j with j + len for len = 1, 2, 4, ..., so the block must be a power of two.
+constexpr bool valid_hadamard_block(size_t block) { return block != 0 && (block & (block - 1)) == 0; }
+
 inline void fwht_inplace(float* x, size_t n) {
     for (size_t len = 1; len < n; len <<= 1) {
         const size_t step = len << 1;
@@ -210,21 +215,21 @@ inline void fwht_inplace(float* x, size_t n) {
         }
     }
     const float inv_sqrt = (n == 64) ? 0.125F : (1.0F / std::sqrt(static_cast<float>(n)));
+    size_t i = 0;
 #if defined(__ARM_NEON) || defined(__aarch64__)
     const float32x4_t sv = vdupq_n_f32(inv_sqrt);
-    for (size_t i = 0; i < n; i += 4) {
+    for (; i + 4 <= n; i += 4) {
         vst1q_f32(x + i, vmulq_f32(vld1q_f32(x + i), sv));
     }
-#else
-    for (size_t i = 0; i < n; ++i) x[i] *= inv_sqrt;
 #endif
+    for (; i < n; ++i) x[i] *= inv_sqrt;
 }
 
 inline uint8_t nearest_antipodal(int32_t dim, const SoaCodebook& soa, float v0, float v1, float v2, float v3) {
     float best_score = 1e30F;
     int best_idx = 0;
     float best_dot = 0.0F;
-#if defined(__ARM_NEON) || defined(__aarch64__)
+#if defined(__aarch64__)
     const float32x4_t q0 = vdupq_n_f32(v0);
     const float32x4_t q1 = vdupq_n_f32(v1);
     const float32x4_t q2 = vdupq_n_f32(v2);
@@ -271,13 +276,80 @@ inline uint8_t nearest_antipodal(int32_t dim, const SoaCodebook& soa, float v0, 
     return static_cast<uint8_t>(best_idx | (best_dot < 0.0F ? 0x80 : 0x00));
 }
 
+// Decodes rows [row, row + count) to F32 with the group and row scales folded in: out[i * k_pad + k]. Each code is
+// written as a 4-float store; for VQ3D the zero 4th lane spills into the next element, which the following code (or
+// the next row) overwrites, so `out` needs 4 floats of padding after count * k_pad.
+template <int32_t DIM>
+void decode_rows(size_t k_pad, size_t row, size_t count, const uint8_t* values, const uint8_t* scales,
+                 const float* global, float* out) {
+    constexpr size_t group = vq_group_size(DIM);
+    const size_t n_groups = k_pad / group, row_codes = k_pad / DIM;
+    const float (*lut)[4] = DIM == 3 ? kVq3dCodebook : kVq4dCodebook;
+    for (size_t i = 0; i < count; ++i) {
+        const uint8_t* codes = values + (row + i) * row_codes;
+        const uint8_t* row_scales = scales + (row + i) * n_groups;
+        const float row_global = global[row + i];
+        float* dst = out + i * k_pad;
+        for (size_t g = 0; g < n_groups; ++g) {
+            const float scale = row_global * static_cast<float>(row_scales[g]);
+            for (size_t v = 0; v < 16; ++v) {
+                const uint8_t code = codes[g * 16 + v];
+                const float signed_scale = code & 0x80 ? -scale : scale;
+                float* target = dst + g * group + v * DIM;
+#if defined(__aarch64__)
+                vst1q_f32(target, vmulq_n_f32(vld1q_f32(lut[code & 0x7F]), signed_scale));
+#else
+                for (int32_t j = 0; j < 4; ++j) target[j] = signed_scale * lut[code & 0x7F][j];
+#endif
+            }
+        }
+    }
+}
+
+float dot_f32(const float* a, const float* b, size_t count) {
+    size_t i = 0;
+    float sum = 0.0F;
+#if defined(__aarch64__)
+    float32x4_t acc0 = vdupq_n_f32(0.0F), acc1 = vdupq_n_f32(0.0F);
+    for (; i + 8 <= count; i += 8) {
+        acc0 = vfmaq_f32(acc0, vld1q_f32(a + i), vld1q_f32(b + i));
+        acc1 = vfmaq_f32(acc1, vld1q_f32(a + i + 4), vld1q_f32(b + i + 4));
+    }
+    sum = vaddvq_f32(vaddq_f32(acc0, acc1));
+#endif
+    for (; i < count; ++i) sum += a[i] * b[i];
+    return sum;
+}
+
+// Many tokens share each decoded weight row: decode a tile of rows once, then multiply every token by it.
+void vq_linear_rotated_tiled_f32(int32_t dim, size_t tokens, size_t rows, size_t k_pad, const float* x_rot,
+                                 const uint8_t* values, const uint8_t* scales, const float* global, float* y_rot,
+                                 size_t row_begin, size_t row_end) {
+    constexpr size_t TILE_ROWS = 64;
+    thread_local std::vector<float> tile;
+    tile.resize(TILE_ROWS * k_pad + 4);
+    for (size_t r0 = row_begin; r0 < row_end; r0 += TILE_ROWS) {
+        const size_t count = std::min(TILE_ROWS, row_end - r0);
+        if (dim == 3)
+            decode_rows<3>(k_pad, r0, count, values, scales, global, tile.data());
+        else
+            decode_rows<4>(k_pad, r0, count, values, scales, global, tile.data());
+        if (detail::arch_sgemm_f32(true, tokens, count, k_pad, 1.0F, x_rot, k_pad, tile.data(), k_pad, y_rot + r0,
+                                   rows))
+            continue;
+        for (size_t t = 0; t < tokens; ++t)
+            for (size_t i = 0; i < count; ++i)
+                y_rot[t * rows + r0 + i] = dot_f32(x_rot + t * k_pad, tile.data() + i * k_pad, k_pad);
+    }
+}
+
 } // namespace
 
 const float (*vq3d_codebook())[4] { return kVq3dCodebook; }
 const float (*vq4d_codebook())[4] { return kVq4dCodebook; }
 
 void hadamard_transform_rows_f32(float* data, size_t rows, size_t cols, size_t block) {
-    if (block == 0 || cols % block != 0) return;
+    if (!valid_hadamard_block(block) || cols % block != 0) return;
     for (size_t r = 0; r < rows; ++r) {
         float* row = data + r * cols;
         for (size_t c = 0; c < cols; c += block) fwht_inplace(row + c, block);
@@ -285,7 +357,7 @@ void hadamard_transform_rows_f32(float* data, size_t rows, size_t cols, size_t b
 }
 
 void hadamard_transform_cols_f32(float* data, size_t rows, size_t cols, size_t block) {
-    if (block == 0 || rows % block != 0) return;
+    if (!valid_hadamard_block(block) || rows % block != 0) return;
     const float inv_sqrt = (block == 64) ? 0.125F : (1.0F / std::sqrt(static_cast<float>(block)));
     for (size_t r0 = 0; r0 < rows; r0 += block) {
         for (size_t len = 1; len < block; len <<= 1) {
@@ -336,6 +408,8 @@ void vq_pack_row_block_f32(int32_t dim, size_t total_rows, size_t cols, size_t r
     const size_t had_row = vq_row_hadamard_block(total_rows);
     const float (*lut)[4] = dim == 3 ? kVq3dCodebook : kVq4dCodebook;
     const SoaCodebook& soa = soa_codebook(dim);
+    // The row rotation mixes `had_row` consecutive rows, so a slice must cover whole rotation blocks.
+    assert(had_row == 0 || (row_begin % had_row == 0 && n_rows % had_row == 0));
 
     // 1. Copy slice [n_rows, cols] into scratch, apply 2D Hadamard (cols then rows).
     std::vector<float> buf(n_rows * cols);
@@ -413,6 +487,10 @@ void vq_linear_rotated_f32(int32_t dim, size_t tokens, size_t rows, size_t cols,
                            size_t row_begin, size_t row_end) {
     const size_t group = vq_group_size(dim);
     const size_t k_pad = vq_padded_cols(dim, cols);
+    if (tokens >= VQ_TILED_MIN_TOKENS) {
+        vq_linear_rotated_tiled_f32(dim, tokens, rows, k_pad, x_rot, values, scales, global, y_rot, row_begin, row_end);
+        return;
+    }
     const size_t n_groups = k_pad / group;
     const size_t row_codes = k_pad / static_cast<size_t>(dim);
     const float (*lut)[4] = dim == 3 ? kVq3dCodebook : kVq4dCodebook;
@@ -441,7 +519,7 @@ void vq_linear_rotated_f32(int32_t dim, size_t tokens, size_t rows, size_t cols,
                 for (size_t g = 0; g < n_groups; ++g) {
                     const uint8_t* gc = r_codes + g * 16;
                     const float* xb = xr + g * 64;
-#if defined(__ARM_NEON) || defined(__aarch64__)
+#if defined(__aarch64__)
                     float32x4_t acc = vdupq_n_f32(0.0F);
                     for (size_t v = 0; v < 16; ++v) {
                         const uint8_t code = gc[v];

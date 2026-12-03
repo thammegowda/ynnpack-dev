@@ -43,7 +43,7 @@ float hadamard(size_t i, size_t j, size_t n) {
 }
 
 TEST(VqLinearTest, HadamardTransformsMatchSylvesterMatrix) {
-    for (const size_t block : {size_t{32}, size_t{64}}) {
+    for (const size_t block : {size_t{1}, size_t{2}, size_t{32}, size_t{64}}) {
         SCOPED_TRACE(block);
         constexpr size_t rows = 3;
         const size_t cols = 2 * block;
@@ -70,6 +70,13 @@ TEST(VqLinearTest, HadamardTransformsMatchSylvesterMatrix) {
             for (size_t j = 0; j < block; ++j) expected += hadamard(r - base, j, block) * input[(base + j) * cols + c];
             ASSERT_NEAR(by_columns[r * cols + c], expected, 1e-5) << "row " << r << " column " << c;
         }
+
+    // Blocks that are not powers of two are rejected rather than read past the buffer.
+    auto unchanged = gaussian(6, 3);
+    const auto original = unchanged;
+    hadamard_transform_rows_f32(unchanged.data(), 1, 6, 3);
+    hadamard_transform_cols_f32(unchanged.data(), 6, 1, 3);
+    EXPECT_EQ(unchanged, original);
 }
 
 TEST(VqLinearTest, RowBlockPackingMatchesWholeMatrix) {
@@ -86,10 +93,12 @@ TEST(VqLinearTest, RowBlockPackingMatchesWholeMatrix) {
 }
 
 TEST(VqLinearTest, RotatedProductMatchesDecodedCodes) {
-    constexpr size_t rows = 128, cols = 256, tokens = 3, row_begin = 32, row_end = 96;
+    constexpr size_t rows = 128, cols = 256, row_begin = 32, row_end = 96;
     const auto weights = gaussian(rows * cols, 4);
-    for (const int32_t dim : {3, 4}) {
-        SCOPED_TRACE(dim);
+    // 3 tokens use the fused decode-and-dot path; VQ_TILED_MIN_TOKENS and more decode tiles for a GEMM.
+    constexpr size_t tiled = VQ_TILED_MIN_TOKENS + 4;
+    for (const auto [tokens, dim] : {std::pair<size_t, int32_t>{3, 3}, {3, 4}, {tiled, 3}, {tiled, 4}}) {
+        SCOPED_TRACE(testing::Message() << tokens << " tokens, dim " << dim);
         const size_t group = vq_group_size(dim), k_pad = vq_padded_cols(dim, cols), groups = k_pad / group;
         const auto packed = pack(dim, rows, cols, weights, rows);
         const auto codebook = dim == 3 ? vq3d_codebook() : vq4d_codebook();
@@ -127,7 +136,7 @@ TEST(VqLinearTest, RotatedProductMatchesDecodedCodes) {
             for (size_t r = 0; r < rows; ++r) {
                 const size_t i = t * rows + r;
                 if (r >= row_begin && r < row_end)
-                    ASSERT_EQ(partial[i], actual[i]) << "at " << i;
+                    ASSERT_NEAR(partial[i], expected[i], 1e-4 * (1.0 + std::abs(expected[i]))) << "at " << i;
                 else
                     ASSERT_EQ(partial[i], untouched) << "at " << i;
             }

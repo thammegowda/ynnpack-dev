@@ -21,9 +21,11 @@ constexpr size_t vq_col_hadamard_block(size_t cols) { return cols % 64 == 0 ? 64
 constexpr size_t vq_row_hadamard_block(size_t rows) { return rows % 64 == 0 ? 64 : 0; }
 
 // In-place normalized Walsh-Hadamard transform (H_block / sqrt(block)) along each row (contiguous stride `cols`).
+// `block` must be a power of two dividing `cols`; otherwise the data is left unchanged.
 void hadamard_transform_rows_f32(float* data, size_t rows, size_t cols, size_t block);
 
-// In-place normalized Walsh-Hadamard transform along columns in contiguous 64-row blocks.
+// In-place normalized Walsh-Hadamard transform along columns, over consecutive groups of `block` rows.
+// `block` must be a power of two dividing `rows`; otherwise the data is left unchanged.
 void hadamard_transform_cols_f32(float* data, size_t rows, size_t cols, size_t block);
 
 // Packs rows [row_begin, row_end) of a dense F32 weight matrix [total_rows, cols] into VQ3D (dim=3, g=48) or
@@ -37,6 +39,9 @@ void vq_pack_row_block_f32(int32_t dim, size_t total_rows, size_t cols, size_t r
 // for r in [row_begin, row_end) and t in [0, tokens).
 // `x_rot` has shape [tokens, vq_padded_cols(dim, cols)] (already column-Hadamard rotated and zero-padded).
 // `y_rot` has shape [tokens, rows].
+// From VQ_TILED_MIN_TOKENS tokens on, each weight row is decoded once and shared by all tokens (a GEMM); fewer
+// tokens decode on the fly. Prefill should batch every token routed to the same weights into one call.
+inline constexpr size_t VQ_TILED_MIN_TOKENS = 4;
 void vq_linear_rotated_f32(int32_t dim, size_t tokens, size_t rows, size_t cols, const float* x_rot,
                            const uint8_t* values, const uint8_t* scales, const float* global, float* y_rot,
                            size_t row_begin, size_t row_end);
