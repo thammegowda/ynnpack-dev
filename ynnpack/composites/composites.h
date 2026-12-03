@@ -74,12 +74,12 @@ struct attention_f32_params {
     bool causal = false;
     size_t causal_window = 0;
     const int32_t* query_positions = nullptr;
-    // With scales, key/value are INT8 codes and every cache row has one F32 scale per scale_group channels
-    // ([rows, key_value_heads * head_dim / scale_group]); head_dim must be a multiple of scale_group. Otherwise they
-    // are F32.
+    // Cache element format: F32 by default; BF16 when kv_bf16 is true; INT8 with per-row F32 scales
+    // ([rows, key_value_heads * head_dim / scale_group]) when key_scales/value_scales are set.
     const float* key_scales = nullptr;
     const float* value_scales = nullptr;
     size_t scale_group = 0;
+    bool kv_bf16 = false;
 };
 
 size_t attention_f32_work_items(const attention_f32_params& params);

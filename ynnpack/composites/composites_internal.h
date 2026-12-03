@@ -268,6 +268,8 @@ bool arch_dot_f32_lanes8(const float* left, const float* right, size_t count, fl
 size_t arch_accumulate_weighted_f32(float* dst, const float* src, float weight, size_t count) noexcept;
 bool arch_dot_f32_i8_grouped(const float* query, const int8_t* key, const float* scales, size_t group, size_t count,
                              float* out_sum) noexcept;
+bool arch_dot_f32_bf16(const float* query, const uint16_t* key, size_t count, float* out_sum) noexcept;
+size_t arch_accumulate_bf16_value_f32(size_t size, const uint16_t* value, float weight, float* output) noexcept;
 #else
 inline bool arch_accumulate_grouped_value(size_t, const int8_t*, int32_t, float, const float*, size_t, size_t, float*,
                                           size_t) noexcept {
@@ -287,6 +289,8 @@ inline size_t arch_accumulate_weighted_f32(float*, const float*, float, size_t) 
 inline bool arch_dot_f32_i8_grouped(const float*, const int8_t*, const float*, size_t, size_t, float*) noexcept {
     return false;
 }
+inline bool arch_dot_f32_bf16(const float*, const uint16_t*, size_t, float*) noexcept { return false; }
+inline size_t arch_accumulate_bf16_value_f32(size_t, const uint16_t*, float, float*) noexcept { return 0; }
 #endif
 
 #if defined(YNN_COMPOSITES_ACCELERATE)
