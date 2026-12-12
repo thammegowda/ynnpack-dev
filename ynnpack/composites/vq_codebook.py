@@ -124,19 +124,18 @@ def fit(dim: int, seed: int, samples: int, iterations: int,
 
 
 def format_table(dim: int, half: np.ndarray) -> str:
-  padded = np.zeros((CENTROIDS, 4))
-  padded[:, :dim] = half
   entries = [
       "{" + ", ".join(f"{value:.7f}F" for value in row) + "}"
-      for row in padded
+      for row in half
   ]
+  per_line = 4 if dim == 2 else (3 if dim == 3 else 2)
   lines = [
-      "    " + ", ".join(entries[i:i + 2]) + ","
-      for i in range(0, CENTROIDS, 2)
+      "    " + ", ".join(entries[i:i + per_line]) + ","
+      for i in range(0, CENTROIDS, per_line)
   ]
   name = TABLES[dim]
   return "\n".join(
-      [f"alignas(64) constexpr float {name}[{CENTROIDS}][4] = {{"]
+      [f"constexpr float {name}[{CENTROIDS}][{dim}] = {{"]
       + lines + ["};"])
 
 
@@ -146,10 +145,7 @@ def read_table(source: pathlib.Path, dim: int) -> np.ndarray:
   start = text.index(name)
   body = text[text.index("{", start) + 1:text.index("};", start)]
   values = [float(v) for v in re.findall(r"-?\d+\.\d+(?=F)", body)]
-  table = np.array(values).reshape(CENTROIDS, 4)
-  if dim == 3 and np.any(table[:, 3]):
-    raise ValueError(f"{name} must pad lane 3 with zeros")
-  return table[:, :dim]
+  return np.array(values).reshape(CENTROIDS, dim)
 
 
 def verify(source: pathlib.Path, samples: int, seed: int,

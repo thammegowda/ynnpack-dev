@@ -27,74 +27,74 @@ namespace {
 // arXiv:2402.04396) and QTIP (Tseng, Sun, Hou and De Sa, arXiv:2406.11235). Thanks also to kaitchup's chimachima
 // Inkling-2-Mini quantization (huggingface.co/kaitchup/Inkling-2-Mini-chimachima-kaiPTQ), whose trellis-coded experts
 // motivated moving from scalar formats to vector codes.
-alignas(64) constexpr float kVq3dCodebook[128][4] = {
-    {0.2898799F, 0.2189359F, 0.0749228F, 0.0000000F},    {0.0744203F, 0.0107628F, -0.3903789F, 0.0000000F},
-    {-0.2483545F, 0.3149986F, -0.0951512F, 0.0000000F},  {-0.0811044F, 0.5000048F, 0.4001058F, 0.0000000F},
-    {0.5954689F, -0.0634257F, -0.3119970F, 0.0000000F},  {0.3207588F, 0.5084633F, -0.3685102F, 0.0000000F},
-    {-0.1713647F, 0.3790799F, -0.6152509F, 0.0000000F},  {0.4556742F, 0.2283692F, 0.5745244F, 0.0000000F},
-    {-0.0709471F, 0.8365405F, -0.1018024F, 0.0000000F},  {0.7533528F, -0.2242074F, 0.3436033F, 0.0000000F},
-    {-0.8415058F, -0.2768689F, -0.0771307F, 0.0000000F}, {-0.3805988F, 0.1845892F, 0.7844494F, 0.0000000F},
-    {0.4901944F, 0.7518770F, 0.1277227F, 0.0000000F},    {0.6673278F, -0.6213187F, -0.0701191F, 0.0000000F},
-    {0.1476153F, 0.0771828F, 0.9604355F, 0.0000000F},    {-0.5213371F, 0.7543382F, -0.4957215F, 0.0000000F},
-    {-0.3656483F, -0.3552157F, 0.9180980F, 0.0000000F},  {-0.8234191F, -0.4260606F, 0.5992307F, 0.0000000F},
-    {0.1909407F, 0.9394469F, 0.5769568F, 0.0000000F},    {-0.3528909F, 1.0217944F, 0.3818939F, 0.0000000F},
-    {1.1186795F, -0.1706294F, -0.2882442F, 0.0000000F},  {-0.6031238F, 0.3315857F, -0.9488689F, 0.0000000F},
-    {-0.7798422F, 0.5841293F, 0.6531531F, 0.0000000F},   {0.2200582F, -0.7126142F, -0.9130256F, 0.0000000F},
-    {0.4305419F, 1.0263374F, -0.4630372F, 0.0000000F},   {0.7275026F, 0.6876300F, 0.6986957F, 0.0000000F},
-    {-0.0230503F, 0.8707001F, -0.9098471F, 0.0000000F},  {1.0628237F, 0.7490813F, -0.1980066F, 0.0000000F},
-    {1.1646001F, 0.1550961F, 0.6158078F, 0.0000000F},    {-0.2990789F, -0.5928549F, -1.1590384F, 0.0000000F},
-    {0.9063085F, -0.0699866F, -1.0281837F, 0.0000000F},  {-1.3043009F, 0.4167053F, -0.1957438F, 0.0000000F},
-    {0.1908410F, 1.3854651F, 0.0048890F, 0.0000000F},    {-0.1079475F, 0.4325555F, -1.3333783F, 0.0000000F},
-    {0.2143581F, -1.2980422F, 0.5376550F, 0.0000000F},   {0.8445613F, 0.2078320F, 1.1287910F, 0.0000000F},
-    {0.2198870F, -0.1848553F, -1.3992769F, 0.0000000F},  {0.6028414F, -1.3128448F, 0.0715116F, 0.0000000F},
-    {1.1716700F, 0.7911257F, 0.4094561F, 0.0000000F},    {1.0432485F, -0.9602825F, 0.4579244F, 0.0000000F},
-    {1.4679375F, 0.2876970F, 0.0675683F, 0.0000000F},    {1.1263916F, -0.9586329F, -0.2561364F, 0.0000000F},
-    {0.8350733F, 1.2828251F, 0.1200522F, 0.0000000F},    {1.1777767F, -0.4633834F, 0.8774280F, 0.0000000F},
-    {-1.4204741F, -0.2593929F, 0.5938943F, 0.0000000F},  {0.5550837F, 0.9257753F, -1.1631069F, 0.0000000F},
-    {0.6173332F, -0.6975386F, -1.3161926F, 0.0000000F},  {-0.6683343F, 1.0194820F, -1.0694693F, 0.0000000F},
-    {-0.5813711F, -1.3828474F, -0.6833405F, 0.0000000F}, {1.0088800F, 1.1547633F, -0.6341630F, 0.0000000F},
-    {0.7274731F, -1.2649899F, -0.7950322F, 0.0000000F},  {-0.5690567F, -0.3214289F, 1.5462452F, 0.0000000F},
-    {-0.4368663F, -0.0419634F, -1.6297680F, 0.0000000F}, {-1.4423393F, 0.4403062F, 0.7585111F, 0.0000000F},
-    {0.1299101F, -1.6053116F, -0.5261052F, 0.0000000F},  {0.0199139F, -1.2481427F, -1.1963667F, 0.0000000F},
-    {1.1567428F, 0.5790309F, -1.1825204F, 0.0000000F},   {0.7635897F, 1.0317841F, 1.2668504F, 0.0000000F},
-    {0.3650476F, 1.5453492F, -0.8865762F, 0.0000000F},   {0.8128211F, -0.5436440F, 1.5877069F, 0.0000000F},
-    {-0.0449841F, -0.6772541F, -1.8245056F, 0.0000000F}, {-1.4227908F, -0.6214433F, -1.1797643F, 0.0000000F},
-    {-1.9448340F, 0.2021910F, 0.0671746F, 0.0000000F},   {0.0851318F, -0.9588928F, 1.7034483F, 0.0000000F},
-    {1.8130980F, -0.1167096F, 0.7292802F, 0.0000000F},   {-1.2200382F, 0.9635012F, 1.2066981F, 0.0000000F},
-    {0.0768598F, -1.9637331F, 0.3506002F, 0.0000000F},   {0.8360032F, 1.8040820F, -0.3911012F, 0.0000000F},
-    {1.5936424F, 1.2682247F, -0.0436501F, 0.0000000F},   {0.7541385F, -0.3266100F, -1.8662587F, 0.0000000F},
-    {-1.6614271F, -0.9336444F, 0.7314097F, 0.0000000F},  {-0.2698952F, 1.6507722F, -1.1742766F, 0.0000000F},
-    {-1.8111163F, 0.8874663F, 0.3616909F, 0.0000000F},   {-1.8103963F, 0.8803040F, -0.4231153F, 0.0000000F},
-    {-1.8639493F, -0.6784300F, -0.5676723F, 0.0000000F}, {-0.7126796F, 1.9300449F, 0.1982470F, 0.0000000F},
-    {1.3913200F, -1.5249757F, 0.1914246F, 0.0000000F},   {1.4005505F, -0.1054376F, -1.5341072F, 0.0000000F},
-    {-0.8737168F, 1.7429576F, -0.7338665F, 0.0000000F},  {1.4597447F, -0.1450316F, 1.4807189F, 0.0000000F},
-    {-1.3476816F, -1.3652819F, -0.8340404F, 0.0000000F}, {0.9009436F, 0.5237538F, 1.8313551F, 0.0000000F},
-    {0.3657959F, 2.0823479F, 0.3175313F, 0.0000000F},    {-1.4848330F, 1.0785228F, -1.1306248F, 0.0000000F},
-    {2.0858359F, 0.5869824F, -0.1928570F, 0.0000000F},   {-0.0669705F, -0.1845283F, 2.1908808F, 0.0000000F},
-    {-2.0186257F, -0.0266904F, 0.9492834F, 0.0000000F},  {1.3981714F, -1.6016669F, -0.6760171F, 0.0000000F},
-    {0.5254046F, -1.8894621F, -1.1149150F, 0.0000000F},  {0.8144223F, 0.8327990F, -1.9422227F, 0.0000000F},
-    {1.1677659F, 1.4709561F, -1.2748822F, 0.0000000F},   {-0.5796886F, 1.3184586F, 1.7852290F, 0.0000000F},
-    {-0.4660698F, -1.9432108F, -1.1712487F, 0.0000000F}, {1.2377568F, 1.9695584F, 0.3160846F, 0.0000000F},
-    {-0.3427452F, -1.6156869F, 1.7378801F, 0.0000000F},  {0.5213658F, 1.3664385F, 1.9341550F, 0.0000000F},
-    {0.9132584F, -1.3684654F, 1.8097477F, 0.0000000F},   {-0.8569364F, 0.3881720F, -2.3874452F, 0.0000000F},
-    {1.8167614F, 0.8262727F, -1.6488230F, 0.0000000F},   {2.1043532F, -1.0641659F, -1.2190106F, 0.0000000F},
-    {0.5973481F, 2.3895240F, -1.1391423F, 0.0000000F},   {-1.5652775F, -1.4378489F, -1.7352074F, 0.0000000F},
-    {-1.4475120F, 0.9566346F, 2.1260912F, 0.0000000F},   {-2.7163582F, -0.2742751F, -0.3494767F, 0.0000000F},
-    {2.3370097F, 0.5258971F, 1.3655640F, 0.0000000F},    {-0.4381433F, 0.7981559F, 2.6497097F, 0.0000000F},
-    {-2.5235462F, 0.7302494F, -0.9739844F, 0.0000000F},  {-0.5332519F, 2.7005503F, -0.5463765F, 0.0000000F},
-    {-0.2985675F, 2.7094035F, 0.7202008F, 0.0000000F},   {1.8295492F, 2.0474744F, -0.6615931F, 0.0000000F},
-    {2.3335645F, -1.6117210F, -0.0549791F, 0.0000000F},  {1.0983748F, 0.2349921F, -2.6094096F, 0.0000000F},
-    {0.6111879F, 0.6429510F, 2.7387154F, 0.0000000F},    {1.8682412F, -0.8898856F, 2.0037427F, 0.0000000F},
-    {1.4897261F, -2.4642906F, -0.0771507F, 0.0000000F},  {-2.3589020F, -1.5707153F, -0.5369092F, 0.0000000F},
-    {2.7997298F, -0.5070987F, -0.5026782F, 0.0000000F},  {-1.7374908F, -0.3598339F, -2.2850394F, 0.0000000F},
-    {-0.7323428F, -2.8136532F, 0.1813731F, 0.0000000F},  {-1.7401024F, 2.0260928F, -1.1848994F, 0.0000000F},
-    {0.0830396F, -1.1715215F, 2.6970251F, 0.0000000F},   {0.5602890F, -2.2985246F, 1.7523545F, 0.0000000F},
-    {2.6419337F, 1.0173181F, -0.8396603F, 0.0000000F},   {1.4341725F, -2.1126952F, -1.5036607F, 0.0000000F},
-    {2.3243022F, -0.1077049F, -1.8656527F, 0.0000000F},  {0.0082220F, -2.1909935F, -2.1079016F, 0.0000000F},
-    {1.3015021F, 2.5129416F, 1.1524514F, 0.0000000F},    {1.3647493F, 1.7584409F, -2.2069926F, 0.0000000F},
+constexpr float kVq3dCodebook[128][3] = {
+    {0.2898799F, 0.2189359F, 0.0749228F},    {0.0744203F, 0.0107628F, -0.3903789F},
+    {-0.2483545F, 0.3149986F, -0.0951512F},  {-0.0811044F, 0.5000048F, 0.4001058F},
+    {0.5954689F, -0.0634257F, -0.3119970F},  {0.3207588F, 0.5084633F, -0.3685102F},
+    {-0.1713647F, 0.3790799F, -0.6152509F},  {0.4556742F, 0.2283692F, 0.5745244F},
+    {-0.0709471F, 0.8365405F, -0.1018024F},  {0.7533528F, -0.2242074F, 0.3436033F},
+    {-0.8415058F, -0.2768689F, -0.0771307F}, {-0.3805988F, 0.1845892F, 0.7844494F},
+    {0.4901944F, 0.7518770F, 0.1277227F},    {0.6673278F, -0.6213187F, -0.0701191F},
+    {0.1476153F, 0.0771828F, 0.9604355F},    {-0.5213371F, 0.7543382F, -0.4957215F},
+    {-0.3656483F, -0.3552157F, 0.9180980F},  {-0.8234191F, -0.4260606F, 0.5992307F},
+    {0.1909407F, 0.9394469F, 0.5769568F},    {-0.3528909F, 1.0217944F, 0.3818939F},
+    {1.1186795F, -0.1706294F, -0.2882442F},  {-0.6031238F, 0.3315857F, -0.9488689F},
+    {-0.7798422F, 0.5841293F, 0.6531531F},   {0.2200582F, -0.7126142F, -0.9130256F},
+    {0.4305419F, 1.0263374F, -0.4630372F},   {0.7275026F, 0.6876300F, 0.6986957F},
+    {-0.0230503F, 0.8707001F, -0.9098471F},  {1.0628237F, 0.7490813F, -0.1980066F},
+    {1.1646001F, 0.1550961F, 0.6158078F},    {-0.2990789F, -0.5928549F, -1.1590384F},
+    {0.9063085F, -0.0699866F, -1.0281837F},  {-1.3043009F, 0.4167053F, -0.1957438F},
+    {0.1908410F, 1.3854651F, 0.0048890F},    {-0.1079475F, 0.4325555F, -1.3333783F},
+    {0.2143581F, -1.2980422F, 0.5376550F},   {0.8445613F, 0.2078320F, 1.1287910F},
+    {0.2198870F, -0.1848553F, -1.3992769F},  {0.6028414F, -1.3128448F, 0.0715116F},
+    {1.1716700F, 0.7911257F, 0.4094561F},    {1.0432485F, -0.9602825F, 0.4579244F},
+    {1.4679375F, 0.2876970F, 0.0675683F},    {1.1263916F, -0.9586329F, -0.2561364F},
+    {0.8350733F, 1.2828251F, 0.1200522F},    {1.1777767F, -0.4633834F, 0.8774280F},
+    {-1.4204741F, -0.2593929F, 0.5938943F},  {0.5550837F, 0.9257753F, -1.1631069F},
+    {0.6173332F, -0.6975386F, -1.3161926F},  {-0.6683343F, 1.0194820F, -1.0694693F},
+    {-0.5813711F, -1.3828474F, -0.6833405F}, {1.0088800F, 1.1547633F, -0.6341630F},
+    {0.7274731F, -1.2649899F, -0.7950322F},  {-0.5690567F, -0.3214289F, 1.5462452F},
+    {-0.4368663F, -0.0419634F, -1.6297680F}, {-1.4423393F, 0.4403062F, 0.7585111F},
+    {0.1299101F, -1.6053116F, -0.5261052F},  {0.0199139F, -1.2481427F, -1.1963667F},
+    {1.1567428F, 0.5790309F, -1.1825204F},   {0.7635897F, 1.0317841F, 1.2668504F},
+    {0.3650476F, 1.5453492F, -0.8865762F},   {0.8128211F, -0.5436440F, 1.5877069F},
+    {-0.0449841F, -0.6772541F, -1.8245056F}, {-1.4227908F, -0.6214433F, -1.1797643F},
+    {-1.9448340F, 0.2021910F, 0.0671746F},   {0.0851318F, -0.9588928F, 1.7034483F},
+    {1.8130980F, -0.1167096F, 0.7292802F},   {-1.2200382F, 0.9635012F, 1.2066981F},
+    {0.0768598F, -1.9637331F, 0.3506002F},   {0.8360032F, 1.8040820F, -0.3911012F},
+    {1.5936424F, 1.2682247F, -0.0436501F},   {0.7541385F, -0.3266100F, -1.8662587F},
+    {-1.6614271F, -0.9336444F, 0.7314097F},  {-0.2698952F, 1.6507722F, -1.1742766F},
+    {-1.8111163F, 0.8874663F, 0.3616909F},   {-1.8103963F, 0.8803040F, -0.4231153F},
+    {-1.8639493F, -0.6784300F, -0.5676723F}, {-0.7126796F, 1.9300449F, 0.1982470F},
+    {1.3913200F, -1.5249757F, 0.1914246F},   {1.4005505F, -0.1054376F, -1.5341072F},
+    {-0.8737168F, 1.7429576F, -0.7338665F},  {1.4597447F, -0.1450316F, 1.4807189F},
+    {-1.3476816F, -1.3652819F, -0.8340404F}, {0.9009436F, 0.5237538F, 1.8313551F},
+    {0.3657959F, 2.0823479F, 0.3175313F},    {-1.4848330F, 1.0785228F, -1.1306248F},
+    {2.0858359F, 0.5869824F, -0.1928570F},   {-0.0669705F, -0.1845283F, 2.1908808F},
+    {-2.0186257F, -0.0266904F, 0.9492834F},  {1.3981714F, -1.6016669F, -0.6760171F},
+    {0.5254046F, -1.8894621F, -1.1149150F},  {0.8144223F, 0.8327990F, -1.9422227F},
+    {1.1677659F, 1.4709561F, -1.2748822F},   {-0.5796886F, 1.3184586F, 1.7852290F},
+    {-0.4660698F, -1.9432108F, -1.1712487F}, {1.2377568F, 1.9695584F, 0.3160846F},
+    {-0.3427452F, -1.6156869F, 1.7378801F},  {0.5213658F, 1.3664385F, 1.9341550F},
+    {0.9132584F, -1.3684654F, 1.8097477F},   {-0.8569364F, 0.3881720F, -2.3874452F},
+    {1.8167614F, 0.8262727F, -1.6488230F},   {2.1043532F, -1.0641659F, -1.2190106F},
+    {0.5973481F, 2.3895240F, -1.1391423F},   {-1.5652775F, -1.4378489F, -1.7352074F},
+    {-1.4475120F, 0.9566346F, 2.1260912F},   {-2.7163582F, -0.2742751F, -0.3494767F},
+    {2.3370097F, 0.5258971F, 1.3655640F},    {-0.4381433F, 0.7981559F, 2.6497097F},
+    {-2.5235462F, 0.7302494F, -0.9739844F},  {-0.5332519F, 2.7005503F, -0.5463765F},
+    {-0.2985675F, 2.7094035F, 0.7202008F},   {1.8295492F, 2.0474744F, -0.6615931F},
+    {2.3335645F, -1.6117210F, -0.0549791F},  {1.0983748F, 0.2349921F, -2.6094096F},
+    {0.6111879F, 0.6429510F, 2.7387154F},    {1.8682412F, -0.8898856F, 2.0037427F},
+    {1.4897261F, -2.4642906F, -0.0771507F},  {-2.3589020F, -1.5707153F, -0.5369092F},
+    {2.7997298F, -0.5070987F, -0.5026782F},  {-1.7374908F, -0.3598339F, -2.2850394F},
+    {-0.7323428F, -2.8136532F, 0.1813731F},  {-1.7401024F, 2.0260928F, -1.1848994F},
+    {0.0830396F, -1.1715215F, 2.6970251F},   {0.5602890F, -2.2985246F, 1.7523545F},
+    {2.6419337F, 1.0173181F, -0.8396603F},   {1.4341725F, -2.1126952F, -1.5036607F},
+    {2.3243022F, -0.1077049F, -1.8656527F},  {0.0082220F, -2.1909935F, -2.1079016F},
+    {1.3015021F, 2.5129416F, 1.1524514F},    {1.3647493F, 1.7584409F, -2.2069926F},
 };
 
-alignas(64) constexpr float kVq4dCodebook[128][4] = {
+constexpr float kVq4dCodebook[128][4] = {
     {0.0437200F, 0.1217694F, -0.0441143F, 0.4343892F},    {-0.5248600F, 0.1163844F, 0.5267759F, 0.2263997F},
     {0.2761841F, -0.2451668F, 0.7518198F, -0.0275450F},   {0.2708326F, 0.7097974F, -0.3175223F, -0.1690759F},
     {-0.8697510F, -0.1787795F, -0.0853521F, -0.2343484F}, {0.5120996F, -0.7654647F, -0.0452275F, 0.1022875F},
@@ -161,6 +161,21 @@ alignas(64) constexpr float kVq4dCodebook[128][4] = {
     {-0.1017866F, -1.4694790F, -1.9894792F, -1.3993969F}, {-0.9326470F, 0.4084964F, -1.0097548F, -2.5033813F},
 };
 
+struct alignas(64) PaddedCodebook {
+    float data[128][4]{};
+};
+
+template <size_t DIM>
+constexpr PaddedCodebook pad_codebook(const float (&src)[128][DIM]) {
+    PaddedCodebook out{};
+    for (size_t i = 0; i < 128; ++i)
+        for (size_t d = 0; d < DIM; ++d) out.data[i][d] = src[i][d];
+    return out;
+}
+
+constexpr PaddedCodebook kVq3dPadded = pad_codebook(kVq3dCodebook);
+constexpr PaddedCodebook kVq4dPadded = pad_codebook(kVq4dCodebook);
+
 struct SoaCodebook {
     alignas(64) float c0[128];
     alignas(64) float c1[128];
@@ -183,8 +198,8 @@ SoaCodebook build_soa(const float (*table)[4]) {
 }
 
 const SoaCodebook& soa_codebook(int32_t dim) {
-    static const SoaCodebook kSoa3 = build_soa(kVq3dCodebook);
-    static const SoaCodebook kSoa4 = build_soa(kVq4dCodebook);
+    static const SoaCodebook kSoa3 = build_soa(kVq3dPadded.data);
+    static const SoaCodebook kSoa4 = build_soa(kVq4dPadded.data);
     return dim == 3 ? kSoa3 : kSoa4;
 }
 
@@ -241,7 +256,7 @@ inline uint8_t nearest_antipodal(int32_t dim, const SoaCodebook& soa, float v0, 
     for (uint32_t j = 0; j < 128; j += 4) {
         float32x4_t dot = vmulq_f32(q0, vld1q_f32(soa.c0 + j));
         dot = vfmaq_f32(dot, q1, vld1q_f32(soa.c1 + j));
-        dot = vfmaq_f32(dot, q2, vld1q_f32(soa.c2 + j));
+        if (dim >= 3) dot = vfmaq_f32(dot, q2, vld1q_f32(soa.c2 + j));
         if (dim == 4) dot = vfmaq_f32(dot, q3, vld1q_f32(soa.c3 + j));
         const float32x4_t score = vsubq_f32(vld1q_f32(soa.half_norm2 + j), vabsq_f32(dot));
         const uint32x4_t mask = vcltq_f32(score, vmin);
@@ -263,7 +278,8 @@ inline uint8_t nearest_antipodal(int32_t dim, const SoaCodebook& soa, float v0, 
     }
 #else
     for (int j = 0; j < 128; ++j) {
-        float dot = v0 * soa.c0[j] + v1 * soa.c1[j] + v2 * soa.c2[j];
+        float dot = v0 * soa.c0[j] + v1 * soa.c1[j];
+        if (dim >= 3) dot += v2 * soa.c2[j];
         if (dim == 4) dot += v3 * soa.c3[j];
         const float score = soa.half_norm2[j] - std::fabs(dot);
         if (score < best_score) {
@@ -276,15 +292,37 @@ inline uint8_t nearest_antipodal(int32_t dim, const SoaCodebook& soa, float v0, 
     return static_cast<uint8_t>(best_idx | (best_dot < 0.0F ? 0x80 : 0x00));
 }
 
+struct SignedLut256 {
+    alignas(64) float d4[256][4];
+    const float (*source)[4] = nullptr;
+    float tag[4]{};
+};
+
+const SignedLut256& signed_lut256(const float (*lut)[4]) {
+    thread_local SignedLut256 cache;
+    if (cache.source == lut && std::memcmp(cache.tag, lut[0], sizeof(cache.tag)) == 0 && cache.d4[1][0] == lut[1][0] &&
+        cache.d4[127][0] == lut[127][0])
+        return cache;
+    for (int i = 0; i < 128; ++i) {
+        for (int c = 0; c < 4; ++c) {
+            cache.d4[i][c] = lut[i][c];
+            cache.d4[128 + i][c] = -lut[i][c];
+        }
+    }
+    cache.source = lut;
+    std::memcpy(cache.tag, lut[0], sizeof(cache.tag));
+    return cache;
+}
+
 // Decodes rows [row, row + count) to F32 with the group and row scales folded in: out[i * k_pad + k]. Each code is
 // written as a 4-float store; for VQ3D the zero 4th lane spills into the next element, which the following code (or
 // the next row) overwrites, so `out` needs 4 floats of padding after count * k_pad.
 template <int32_t DIM>
 void decode_rows(size_t k_pad, size_t row, size_t count, const uint8_t* values, const uint8_t* scales,
-                 const float* global, float* out) {
+                 const float* global, const SignedLut256& lut, float* out) {
     constexpr size_t group = vq_group_size(DIM);
+    constexpr size_t codes_per_group = group / DIM;
     const size_t n_groups = k_pad / group, row_codes = k_pad / DIM;
-    const float (*lut)[4] = DIM == 3 ? kVq3dCodebook : kVq4dCodebook;
     for (size_t i = 0; i < count; ++i) {
         const uint8_t* codes = values + (row + i) * row_codes;
         const uint8_t* row_scales = scales + (row + i) * n_groups;
@@ -292,14 +330,13 @@ void decode_rows(size_t k_pad, size_t row, size_t count, const uint8_t* values, 
         float* dst = out + i * k_pad;
         for (size_t g = 0; g < n_groups; ++g) {
             const float scale = row_global * static_cast<float>(row_scales[g]);
-            for (size_t v = 0; v < 16; ++v) {
-                const uint8_t code = codes[g * 16 + v];
-                const float signed_scale = code & 0x80 ? -scale : scale;
+            for (size_t v = 0; v < codes_per_group; ++v) {
+                const uint8_t code = codes[g * codes_per_group + v];
                 float* target = dst + g * group + v * DIM;
 #if defined(__aarch64__)
-                vst1q_f32(target, vmulq_n_f32(vld1q_f32(lut[code & 0x7F]), signed_scale));
+                vst1q_f32(target, vmulq_n_f32(vld1q_f32(lut.d4[code]), scale));
 #else
-                for (int32_t j = 0; j < 4; ++j) target[j] = signed_scale * lut[code & 0x7F][j];
+                for (int32_t j = 0; j < 4; ++j) target[j] = scale * lut.d4[code][j];
 #endif
             }
         }
@@ -323,17 +360,17 @@ float dot_f32(const float* a, const float* b, size_t count) {
 
 // Many tokens share each decoded weight row: decode a tile of rows once, then multiply every token by it.
 void vq_linear_rotated_tiled_f32(int32_t dim, size_t tokens, size_t rows, size_t k_pad, const float* x_rot,
-                                 const uint8_t* values, const uint8_t* scales, const float* global, float* y_rot,
-                                 size_t row_begin, size_t row_end) {
+                                 const uint8_t* values, const uint8_t* scales, const float* global,
+                                 const SignedLut256& lut, float* y_rot, size_t row_begin, size_t row_end) {
     constexpr size_t TILE_ROWS = 64;
     thread_local std::vector<float> tile;
     tile.resize(TILE_ROWS * k_pad + 4);
     for (size_t r0 = row_begin; r0 < row_end; r0 += TILE_ROWS) {
         const size_t count = std::min(TILE_ROWS, row_end - r0);
         if (dim == 3)
-            decode_rows<3>(k_pad, r0, count, values, scales, global, tile.data());
+            decode_rows<3>(k_pad, r0, count, values, scales, global, lut, tile.data());
         else
-            decode_rows<4>(k_pad, r0, count, values, scales, global, tile.data());
+            decode_rows<4>(k_pad, r0, count, values, scales, global, lut, tile.data());
         if (detail::arch_sgemm_f32(true, tokens, count, k_pad, 1.0F, x_rot, k_pad, tile.data(), k_pad, y_rot + r0,
                                    rows))
             continue;
@@ -345,8 +382,8 @@ void vq_linear_rotated_tiled_f32(int32_t dim, size_t tokens, size_t rows, size_t
 
 } // namespace
 
-const float (*vq3d_codebook())[4] { return kVq3dCodebook; }
-const float (*vq4d_codebook())[4] { return kVq4dCodebook; }
+const float (*vq3d_codebook())[4] { return kVq3dPadded.data; }
+const float (*vq4d_codebook())[4] { return kVq4dPadded.data; }
 
 void hadamard_transform_rows_f32(float* data, size_t rows, size_t cols, size_t block) {
     if (!valid_hadamard_block(block) || cols % block != 0) return;
@@ -401,12 +438,13 @@ void vq_pack_row_block_f32(int32_t dim, size_t total_rows, size_t cols, size_t r
                            float* out_global) {
     const size_t n_rows = row_end - row_begin;
     const size_t group = vq_group_size(dim);
+    const size_t codes_per_group = group / static_cast<size_t>(dim);
     const size_t k_pad = vq_padded_cols(dim, cols);
     const size_t n_groups = k_pad / group;
     const size_t row_codes = k_pad / static_cast<size_t>(dim);
     const size_t had_col = vq_col_hadamard_block(cols);
     const size_t had_row = vq_row_hadamard_block(total_rows);
-    const float (*lut)[4] = dim == 3 ? kVq3dCodebook : kVq4dCodebook;
+    const float (*lut)[4] = dim == 3 ? kVq3dPadded.data : kVq4dPadded.data;
     const SoaCodebook& soa = soa_codebook(dim);
     // The row rotation mixes `had_row` consecutive rows, so a slice must cover whole rotation blocks.
     assert(had_row == 0 || (row_begin % had_row == 0 && n_rows % had_row == 0));
@@ -417,7 +455,7 @@ void vq_pack_row_block_f32(int32_t dim, size_t total_rows, size_t cols, size_t r
     if (had_col) hadamard_transform_rows_f32(buf.data(), n_rows, cols, had_col);
     if (had_row) hadamard_transform_cols_f32(buf.data(), n_rows, cols, had_row);
 
-    // 2. Quantize each row in groups of 48 (VQ3D) or 64 (VQ4D) with exact VP-Scale and two-level UINT8/FP32 scales.
+    // 2. Quantize each row in groups of 48 (VQ3D) or 64 (VQ4D) with exact VP-Scale and UINT8/FP32 scales.
     std::vector<float> padded_row(k_pad, 0.0F);
     std::vector<float> row_scales(n_groups);
     for (size_t lr = 0; lr < n_rows; ++lr) {
@@ -436,10 +474,10 @@ void vq_pack_row_block_f32(int32_t dim, size_t total_rows, size_t cols, size_t r
             const float rms = static_cast<float>(std::sqrt(std::max(ww / static_cast<double>(group), 1e-12)));
             const float inv_rms = 1.0F / rms;
 
-            uint8_t* g_codes = dst_codes + g * 16;
+            uint8_t* g_codes = dst_codes + g * codes_per_group;
             double qq = 0.0;
             if (dim == 3) {
-                for (size_t v = 0; v < 16; ++v) {
+                for (size_t v = 0; v < codes_per_group; ++v) {
                     const float x0 = blk[3 * v] * inv_rms;
                     const float x1 = blk[3 * v + 1] * inv_rms;
                     const float x2 = blk[3 * v + 2] * inv_rms;
@@ -450,7 +488,7 @@ void vq_pack_row_block_f32(int32_t dim, size_t total_rows, size_t cols, size_t r
                           static_cast<double>(c[2]) * c[2];
                 }
             } else {
-                for (size_t v = 0; v < 16; ++v) {
+                for (size_t v = 0; v < codes_per_group; ++v) {
                     const float x0 = blk[4 * v] * inv_rms;
                     const float x1 = blk[4 * v + 1] * inv_rms;
                     const float x2 = blk[4 * v + 2] * inv_rms;
@@ -483,17 +521,19 @@ void vq_pack_row_block_f32(int32_t dim, size_t total_rows, size_t cols, size_t r
 }
 
 void vq_linear_rotated_f32(int32_t dim, size_t tokens, size_t rows, size_t cols, const float* x_rot,
-                           const uint8_t* values, const uint8_t* scales, const float* global, float* y_rot,
-                           size_t row_begin, size_t row_end) {
+                           const uint8_t* values, const uint8_t* scales, const float* global, const float (*lut)[4],
+                           float* y_rot, size_t row_begin, size_t row_end) {
+    assert(lut != nullptr);
+    const SignedLut256& table = signed_lut256(lut);
     const size_t group = vq_group_size(dim);
     const size_t k_pad = vq_padded_cols(dim, cols);
     if (tokens >= VQ_TILED_MIN_TOKENS) {
-        vq_linear_rotated_tiled_f32(dim, tokens, rows, k_pad, x_rot, values, scales, global, y_rot, row_begin, row_end);
+        vq_linear_rotated_tiled_f32(dim, tokens, rows, k_pad, x_rot, values, scales, global, table, y_rot, row_begin,
+                                    row_end);
         return;
     }
     const size_t n_groups = k_pad / group;
     const size_t row_codes = k_pad / static_cast<size_t>(dim);
-    const float (*lut)[4] = dim == 3 ? kVq3dCodebook : kVq4dCodebook;
 
     for (size_t r = row_begin; r < row_end; ++r) {
         const uint8_t* r_codes = values + r * row_codes;
@@ -508,10 +548,8 @@ void vq_linear_rotated_f32(int32_t dim, size_t tokens, size_t rows, size_t cols,
                     const float* xb = xr + g * 48;
                     float gsum = 0.0F;
                     for (size_t v = 0; v < 16; ++v) {
-                        const uint8_t code = gc[v];
-                        const float* c = lut[code & 0x7F];
-                        const float d = xb[3 * v] * c[0] + xb[3 * v + 1] * c[1] + xb[3 * v + 2] * c[2];
-                        gsum += (code & 0x80) ? -d : d;
+                        const float* c = table.d4[gc[v]];
+                        gsum += xb[3 * v] * c[0] + xb[3 * v + 1] * c[1] + xb[3 * v + 2] * c[2];
                     }
                     total += gsum * static_cast<float>(r_scales[g]);
                 }
@@ -520,22 +558,17 @@ void vq_linear_rotated_f32(int32_t dim, size_t tokens, size_t rows, size_t cols,
                     const uint8_t* gc = r_codes + g * 16;
                     const float* xb = xr + g * 64;
 #if defined(__aarch64__)
-                    float32x4_t acc = vdupq_n_f32(0.0F);
-                    for (size_t v = 0; v < 16; ++v) {
-                        const uint8_t code = gc[v];
-                        float32x4_t w = vld1q_f32(lut[code & 0x7F]);
-                        if (code & 0x80) w = vnegq_f32(w);
-                        acc = vfmaq_f32(acc, vld1q_f32(xb + 4 * v), w);
+                    float32x4_t acc0 = vdupq_n_f32(0.0F), acc1 = vdupq_n_f32(0.0F);
+                    for (size_t v = 0; v < 16; v += 2) {
+                        acc0 = vfmaq_f32(acc0, vld1q_f32(xb + 4 * v), vld1q_f32(table.d4[gc[v]]));
+                        acc1 = vfmaq_f32(acc1, vld1q_f32(xb + 4 * v + 4), vld1q_f32(table.d4[gc[v + 1]]));
                     }
-                    total += vaddvq_f32(acc) * static_cast<float>(r_scales[g]);
+                    total += vaddvq_f32(vaddq_f32(acc0, acc1)) * static_cast<float>(r_scales[g]);
 #else
                     float gsum = 0.0F;
                     for (size_t v = 0; v < 16; ++v) {
-                        const uint8_t code = gc[v];
-                        const float* c = lut[code & 0x7F];
-                        const float d =
-                            xb[4 * v] * c[0] + xb[4 * v + 1] * c[1] + xb[4 * v + 2] * c[2] + xb[4 * v + 3] * c[3];
-                        gsum += (code & 0x80) ? -d : d;
+                        const float* c = table.d4[gc[v]];
+                        gsum += xb[4 * v] * c[0] + xb[4 * v + 1] * c[1] + xb[4 * v + 2] * c[2] + xb[4 * v + 3] * c[3];
                     }
                     total += gsum * static_cast<float>(r_scales[g]);
 #endif

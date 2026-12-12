@@ -99,7 +99,8 @@ TEST(VqLinearTest, RotatedProductMatchesDecodedCodes) {
     constexpr size_t tiled = VQ_TILED_MIN_TOKENS + 4;
     for (const auto [tokens, dim] : {std::pair<size_t, int32_t>{3, 3}, {3, 4}, {tiled, 3}, {tiled, 4}}) {
         SCOPED_TRACE(testing::Message() << tokens << " tokens, dim " << dim);
-        const size_t group = vq_group_size(dim), k_pad = vq_padded_cols(dim, cols), groups = k_pad / group;
+        const size_t group = vq_group_size(dim), codes_per_group = group / dim, k_pad = vq_padded_cols(dim, cols),
+                     groups = k_pad / group;
         const auto packed = pack(dim, rows, cols, weights, rows);
         const auto codebook = dim == 3 ? vq3d_codebook() : vq4d_codebook();
         auto x_rot = gaussian(tokens * k_pad, 5);
@@ -110,8 +111,8 @@ TEST(VqLinearTest, RotatedProductMatchesDecodedCodes) {
         for (size_t r = 0; r < rows; ++r)
             for (size_t g = 0; g < groups; ++g) {
                 const double scale = double{packed.global[r]} * packed.scales[r * groups + g];
-                for (size_t v = 0; v < 16; ++v) {
-                    const uint8_t code = packed.values[r * (k_pad / dim) + g * 16 + v];
+                for (size_t v = 0; v < codes_per_group; ++v) {
+                    const uint8_t code = packed.values[r * (k_pad / dim) + g * codes_per_group + v];
                     const double sign = code & 0x80 ? -1.0 : 1.0;
                     for (int32_t j = 0; j < dim; ++j) {
                         const double weight = scale * sign * codebook[code & 0x7F][j];
@@ -123,7 +124,7 @@ TEST(VqLinearTest, RotatedProductMatchesDecodedCodes) {
 
         std::vector<float> actual(tokens * rows);
         vq_linear_rotated_f32(dim, tokens, rows, cols, x_rot.data(), packed.values.data(), packed.scales.data(),
-                              packed.global.data(), actual.data(), 0, rows);
+                              packed.global.data(), codebook, actual.data(), 0, rows);
         for (size_t i = 0; i < actual.size(); ++i)
             ASSERT_NEAR(actual[i], expected[i], 1e-4 * (1.0 + std::abs(expected[i]))) << "at " << i;
 
@@ -131,7 +132,7 @@ TEST(VqLinearTest, RotatedProductMatchesDecodedCodes) {
         constexpr float untouched = -12345.0F;
         std::vector<float> partial(tokens * rows, untouched);
         vq_linear_rotated_f32(dim, tokens, rows, cols, x_rot.data(), packed.values.data(), packed.scales.data(),
-                              packed.global.data(), partial.data(), row_begin, row_end);
+                              packed.global.data(), codebook, partial.data(), row_begin, row_end);
         for (size_t t = 0; t < tokens; ++t)
             for (size_t r = 0; r < rows; ++r) {
                 const size_t i = t * rows + r;
@@ -153,6 +154,7 @@ TEST(VqLinearTest, ProjectionTracksDenseWeights) {
             const auto x = gaussian(tokens * cols, 7);
             const size_t k_pad = vq_padded_cols(dim, cols);
             const auto packed = pack(dim, rows, cols, weights, rows % 64 == 0 ? 64 : rows);
+            const auto codebook = dim == 3 ? vq3d_codebook() : vq4d_codebook();
 
             std::vector<float> x_rot(tokens * k_pad, 0.0F);
             for (size_t t = 0; t < tokens; ++t) {
@@ -161,7 +163,7 @@ TEST(VqLinearTest, ProjectionTracksDenseWeights) {
             }
             std::vector<float> y(tokens * rows);
             vq_linear_rotated_f32(dim, tokens, rows, cols, x_rot.data(), packed.values.data(), packed.scales.data(),
-                                  packed.global.data(), y.data(), 0, rows);
+                                  packed.global.data(), codebook, y.data(), 0, rows);
             hadamard_transform_rows_f32(y.data(), tokens, rows, vq_row_hadamard_block(rows));
 
             double error = 0, norm = 0;
