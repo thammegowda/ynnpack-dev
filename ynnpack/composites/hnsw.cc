@@ -209,6 +209,7 @@ ynn_status build_hnsw_graph(const void* vectors, bool vectors_bf16, size_t num_n
         options.ef_construction < options.m) {
         return ynn_status_invalid_parameter;
     }
+    if (!is_hnsw_supported(0)) return ynn_status_unsupported_parameter;
 
     const auto* table = static_cast<const uint8_t*>(vectors);
     const size_t row_bytes = width * (vectors_bf16 ? sizeof(uint16_t) : sizeof(float));
@@ -636,6 +637,7 @@ ynn_status prepare_hnsw_dense_search(const hnsw_graph& source, const void* vecto
     if (vectors == nullptr || out_index == nullptr || !validate_hnsw_graph(source)) {
         return ynn_status_invalid_parameter;
     }
+    if (!is_hnsw_supported(0)) return ynn_status_unsupported_parameter;
     *out_index = {};
     build_reordered_graph(source, &out_index->graph);
     out_index->vectors_bf16 = vectors_bf16;
@@ -662,6 +664,7 @@ ynn_status prepare_hnsw_quantized_search(const hnsw_graph& source, const void* w
         !validate_hnsw_graph(source)) {
         return ynn_status_invalid_parameter;
     }
+    if (!is_hnsw_supported(bits)) return ynn_status_unsupported_parameter;
     *out_index = {};
     build_reordered_graph(source, &out_index->graph);
     out_index->bits = bits;

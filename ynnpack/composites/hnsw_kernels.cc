@@ -4,7 +4,6 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -14,81 +13,15 @@
 #include "ynnpack/composites/hnsw.h"
 
 namespace ynn {
-namespace {
-
-template <bool BFloat>
-float dot_portable(const float* query, const void* row, size_t width) {
-    std::array<float, 16> lanes{};
-    size_t column = 0;
-    for (; column + 16 <= width; column += 16) {
-        for (size_t lane = 0; lane < 16; ++lane) {
-            lanes[lane] =
-                std::fma(query[column + lane], detail::hnsw_weight_elem<BFloat>(row, column + lane), lanes[lane]);
-        }
-    }
-    for (size_t offset = 8; offset != 0; offset /= 2) {
-        for (size_t lane = 0; lane < offset; ++lane) {
-            lanes[lane] += lanes[lane + offset];
-        }
-    }
-    float tail = 0.0f;
-    for (; column < width; ++column) {
-        tail = std::fma(query[column], detail::hnsw_weight_elem<BFloat>(row, column), tail);
-    }
-    return lanes[0] + tail;
-}
-
-template <bool BFloat>
-void dot4_portable(const float* query, const void* r0, const void* r1, const void* r2, const void* r3, size_t width,
-                   float out[4]) {
-    out[0] = dot_portable<BFloat>(query, r0, width);
-    out[1] = dot_portable<BFloat>(query, r1, width);
-    out[2] = dot_portable<BFloat>(query, r2, width);
-    out[3] = dot_portable<BFloat>(query, r3, width);
-}
-
-template <bool BFloat>
-float dot_rows_portable(const void* left, const void* right, size_t width) {
-    std::array<float, 16> lanes{};
-    size_t column = 0;
-    for (; column + 16 <= width; column += 16) {
-        for (size_t lane = 0; lane < 16; ++lane) {
-            lanes[lane] = std::fma(detail::hnsw_weight_elem<BFloat>(left, column + lane),
-                                   detail::hnsw_weight_elem<BFloat>(right, column + lane), lanes[lane]);
-        }
-    }
-    for (size_t offset = 8; offset != 0; offset /= 2) {
-        for (size_t lane = 0; lane < offset; ++lane) {
-            lanes[lane] += lanes[lane + offset];
-        }
-    }
-    float tail = 0.0f;
-    for (; column < width; ++column) {
-        tail = std::fma(detail::hnsw_weight_elem<BFloat>(left, column), detail::hnsw_weight_elem<BFloat>(right, column),
-                        tail);
-    }
-    return lanes[0] + tail;
-}
-
-template <bool BFloat>
-void dot_rows4_portable(const void* query, const void* r0, const void* r1, const void* r2, const void* r3, size_t width,
-                        float out[4]) {
-    out[0] = dot_rows_portable<BFloat>(query, r0, width);
-    out[1] = dot_rows_portable<BFloat>(query, r1, width);
-    out[2] = dot_rows_portable<BFloat>(query, r2, width);
-    out[3] = dot_rows_portable<BFloat>(query, r3, width);
-}
-
-} // namespace
 
 hnsw_dot_kernels get_hnsw_dot_kernels(bool bf16) noexcept {
     hnsw_dot_kernels kernels;
-    kernels.dot = bf16 ? dot_portable<true> : dot_portable<false>;
-    kernels.dot4 = bf16 ? dot4_portable<true> : dot4_portable<false>;
-    kernels.row_dot = bf16 ? dot_rows_portable<true> : dot_rows_portable<false>;
-    kernels.row_dot4 = bf16 ? dot_rows4_portable<true> : dot_rows4_portable<false>;
     detail::arch_select_hnsw_dot_kernels(bf16, kernels);
     return kernels;
+}
+
+bool is_hnsw_supported(int32_t bits) noexcept {
+    return bits == 0 ? get_hnsw_dot_kernels(false).dot != nullptr : detail::arch_is_hnsw_quantized_supported(bits);
 }
 
 float hnsw_weight_element_f32(const void* row, size_t column, bool bf16) noexcept {
@@ -281,73 +214,8 @@ void hnsw_prepare_quantized_query(const float* query, size_t width, int32_t bits
 float hnsw_quantized_slice_dot(const uint8_t* slice_ptr, size_t width, int32_t bits, int32_t group_size,
                                bool scale_fp16, bool zero_fp16, bool has_zero, const int8_t* q_i8, const float* q_scale,
                                const float* q_bsum) noexcept {
-    float fast_score = 0.0f;
-    if (detail::arch_hnsw_quantized_slice_dot(slice_ptr, width, bits, group_size, scale_fp16, zero_fp16, has_zero, q_i8,
-                                              q_scale, q_bsum, &fast_score)) {
-        return fast_score;
-    }
-
-    const size_t G = static_cast<size_t>(group_size);
-    const size_t B = width / G;
-    const size_t row_bytes = width / (8u / static_cast<size_t>(bits));
-    const size_t scale_row_bytes = B * (scale_fp16 ? 2u : 4u);
-    const uint8_t* scale_ptr = slice_ptr + row_bytes;
-    const uint8_t* zero_ptr = scale_ptr + scale_row_bytes;
-    float score = 0.0f;
-    if (bits == 8) {
-        const size_t zero_row_bytes = has_zero ? B * (zero_fp16 ? 2u : 4u) : 0u;
-        const uint8_t* wsum_ptr = zero_ptr + zero_row_bytes;
-        for (size_t b = 0; b < B; ++b) {
-            const int8_t* q_ptr = q_i8 + b * G;
-            const auto* w_ptr = reinterpret_cast<const int8_t*>(slice_ptr + b * G);
-            int32_t dot_i32 = 0;
-            for (size_t c = 0; c < G; ++c) {
-                dot_i32 += static_cast<int32_t>(q_ptr[c]) * static_cast<int32_t>(w_ptr[c]);
-            }
-            const int32_t zp = static_cast<int32_t>(q_bsum[b]);
-            if (zp != 0) {
-                int32_t wsum = 0;
-                std::memcpy(&wsum, wsum_ptr + b * sizeof(int32_t), sizeof(int32_t));
-                dot_i32 -= zp * wsum;
-            }
-            score += static_cast<float>(dot_i32) * (q_scale[b] * detail::hnsw_read_meta(scale_ptr, scale_fp16, b));
-        }
-    } else if (bits == 4) {
-        const size_t chunks = G / 32;
-        for (size_t b = 0; b < B; ++b) {
-            int32_t dot_i32 = 0;
-            for (size_t c = 0; c < chunks; ++c) {
-                const uint8_t* wp = slice_ptr + (b * chunks + c) * 16;
-                const int8_t* qp = q_i8 + (b * chunks + c) * 32;
-                for (size_t i = 0; i < 16; ++i) {
-                    const uint8_t byte = wp[i];
-                    const auto we = static_cast<int8_t>(static_cast<uint8_t>(byte << 4)) >> 4;
-                    const auto wo = static_cast<int8_t>(byte) >> 4;
-                    dot_i32 += static_cast<int32_t>(we) * qp[i] + static_cast<int32_t>(wo) * qp[16 + i];
-                }
-            }
-            score += static_cast<float>(dot_i32) * (q_scale[b] * detail::hnsw_read_meta(scale_ptr, scale_fp16, b));
-            if (has_zero) {
-                score += q_bsum[b] * detail::hnsw_read_meta(zero_ptr, zero_fp16, b);
-            }
-        }
-    } else if (bits == 2) {
-        const size_t quarter = G / 4;
-        for (size_t b = 0; b < B; ++b) {
-            const uint8_t* wp = slice_ptr + b * quarter;
-            const int8_t* qp = q_i8 + b * G;
-            int32_t dot_i32 = 0;
-            for (size_t c = 0; c < quarter; ++c) {
-                const auto raw = static_cast<int8_t>(wp[c]);
-                dot_i32 += static_cast<int32_t>(static_cast<int8_t>(raw << 6) >> 6) * qp[0 * quarter + c] +
-                           static_cast<int32_t>(static_cast<int8_t>(raw << 4) >> 6) * qp[1 * quarter + c] +
-                           static_cast<int32_t>(static_cast<int8_t>(raw << 2) >> 6) * qp[2 * quarter + c] +
-                           static_cast<int32_t>(raw >> 6) * qp[3 * quarter + c];
-            }
-            score += static_cast<float>(dot_i32) * (q_scale[b] * detail::hnsw_read_meta(scale_ptr, scale_fp16, b));
-        }
-    }
-    return score;
+    return detail::arch_hnsw_quantized_slice_dot(slice_ptr, width, bits, group_size, scale_fp16, zero_fp16, has_zero,
+                                                 q_i8, q_scale, q_bsum);
 }
 
 void hnsw_quantized_slices4_dot(const uint8_t* s0, const uint8_t* s1, const uint8_t* s2, const uint8_t* s3,

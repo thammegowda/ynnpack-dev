@@ -435,6 +435,38 @@ TEST(LlmCompositesTest, SymmetricLinearAndGatedMultiply) {
     }
 }
 
+TEST(LlmCompositesTest, SymmetricLinearExtremesDoNotSaturate) {
+    constexpr size_t n = 32, k = 64;
+    for (const int32_t bits : {2, 4, 8}) {
+        if (!is_symmetric_linear_supported(bits)) continue;
+        const int low = -(1 << (bits - 1)), high = -low - 1;
+        const size_t vals_per_byte = static_cast<size_t>(8 / bits);
+        // Even rows hold the lowest weight, odd rows the highest.
+        std::vector<uint8_t> weights(n * k / vals_per_byte, 0);
+        for (size_t i = 0; i < n * k; ++i) {
+            const int code = ((i / k) % 2 ? high : low) & ((1 << bits) - 1);
+            weights[i / vals_per_byte] |= static_cast<uint8_t>(code << ((i % vals_per_byte) * bits));
+        }
+        const std::vector<float> scales(n, 1.0f);
+        std::vector<uint8_t> tiles(packed_symmetric_linear_size(bits, n, k, k));
+        pack_symmetric_linear_tiles(bits, n, k, 0, k, weights.data(), scales.data(), false, 0, 1, tiles.data());
+        for (const float value : {-128.0f, 127.0f}) {
+            for (const size_t m : {size_t{1}, size_t{3}}) {
+                const std::vector<float> x(m * k, value);
+                std::vector<int8_t> quantized(m * k);
+                std::vector<float> input_scales(m), y(m * n);
+                quantize_symmetric_blocks_f32(bits, m, k, k, 1.0f, x.data(), quantized.data(), input_scales.data(), 0,
+                                              m);
+                symmetric_linear_f32(bits, m, n, k, k, 0.0f, tiles.data(), quantized.data(), input_scales.data(),
+                                     y.data(), n, 0, 1);
+                for (size_t i = 0; i < y.size(); ++i)
+                    EXPECT_EQ(y[i], value * static_cast<float>(k) * static_cast<float>((i % n) % 2 ? high : low))
+                        << "bits=" << bits << " value=" << value << " index=" << i;
+            }
+        }
+    }
+}
+
 TEST(LlmCompositesTest, DenseLinearF32AndBf16) {
     for (const ynn_type dt : {ynn_type_fp32, ynn_type_bf16}) {
         const size_t N = 67, K = 35;

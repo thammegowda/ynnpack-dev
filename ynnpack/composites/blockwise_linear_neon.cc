@@ -1176,10 +1176,9 @@ void arch_pack_symmetric_linear_tiles(int32_t bits, size_t n, size_t k, size_t r
     }
 }
 
-bool arch_quantize_symmetric_blocks_f32(int32_t bits, size_t /*m*/, size_t k, size_t block_size, float static_scale,
+void arch_quantize_symmetric_blocks_f32(int32_t bits, size_t /*m*/, size_t k, size_t block_size, float static_scale,
                                         const float* input, int8_t* quantized_input, float* input_scales,
                                         size_t block_start, size_t block_end) {
-    if (!is_arch_supported(arch_flag::neondot)) return false;
     const size_t B = k / block_size;
     const size_t padded_block = symmetric_linear_padded_block(block_size);
     const size_t chunks = padded_block / 32;
@@ -1267,7 +1266,6 @@ bool arch_quantize_symmetric_blocks_f32(int32_t bits, size_t /*m*/, size_t k, si
             }
         }
     }
-    return true;
 }
 
 void arch_symmetric_linear_f32(int32_t bits, size_t m, size_t n, size_t k, size_t block_size, float output_scale,

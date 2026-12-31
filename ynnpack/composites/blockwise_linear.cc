@@ -4,10 +4,8 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 
 #include "ynnpack/composites/composites.h"
 #include "ynnpack/composites/composites_internal.h"
@@ -73,36 +71,13 @@ void pack_symmetric_linear_tiles(int32_t bits, size_t n, size_t k, size_t row_of
 void quantize_symmetric_blocks_f32(int32_t bits, size_t m, size_t k, size_t block_size, float static_scale,
                                    const float* input, int8_t* quantized_input, float* input_scales, size_t block_start,
                                    size_t block_end) {
+    if (!is_symmetric_linear_supported(bits) || block_size == 0) return;
     const size_t B = k / block_size;
     const size_t total_blocks = m * B;
     block_end = std::min(block_end, total_blocks);
     if (block_start >= block_end) return;
-    if (detail::arch_quantize_symmetric_blocks_f32(bits, m, k, block_size, static_scale, input, quantized_input,
-                                                   input_scales, block_start, block_end)) {
-        return;
-    }
-
-    const size_t padded_block = symmetric_linear_padded_block(block_size);
-    for (size_t fb = block_start; fb < block_end; ++fb) {
-        const size_t row = fb / B;
-        const size_t b = fb % B;
-        const float* x_block = input + row * k + b * block_size;
-        float scale = static_scale;
-        float inv_scale = 0.0f;
-        if (static_scale <= 0.0f) {
-            float amax = 0.0f;
-            for (size_t col = 0; col < block_size; ++col) amax = std::max(amax, std::abs(x_block[col]));
-            scale = amax / 127.0f;
-            inv_scale = amax > 0.0f ? 127.0f / amax : 0.0f;
-        }
-        input_scales[fb] = scale;
-        int8_t* qp = quantized_input + fb * padded_block;
-        std::memset(qp, 0, padded_block);
-        for (size_t col = 0; col < block_size; ++col) {
-            const float v = static_scale > 0.0f ? (x_block[col] / scale) : (x_block[col] * inv_scale);
-            qp[col] = static_cast<int8_t>(std::clamp(std::nearbyint(v), -128.0f, 127.0f));
-        }
-    }
+    detail::arch_quantize_symmetric_blocks_f32(bits, m, k, block_size, static_scale, input, quantized_input,
+                                               input_scales, block_start, block_end);
 }
 
 void symmetric_linear_f32(int32_t bits, size_t m, size_t n, size_t k, size_t block_size, float output_scale,
