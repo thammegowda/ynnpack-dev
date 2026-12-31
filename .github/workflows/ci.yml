@@ -138,6 +138,31 @@ jobs:
             --parallel "$CMAKE_BUILD_PARALLEL_LEVEL" --timeout 600 \
             --output-junit "$GITHUB_WORKSPACE/build/test-results.xml"
 
+      # Hosted runners differ in AVX-512, VNNI and AMX support, so emulate a CPU for each x86 kernel variant.
+      - name: Install Intel SDE
+        if: matrix.name == 'linux-x64'
+        env:
+          SDE_URL: https://downloadmirror.intel.com/934942/sde-external-10.17.0-2026-12-02-lin.tar.xz
+          SDE_SHA256: 3e09681a4580a9385fb9446b949797ac2a36478aa0af6486ccab96481361035c
+        run: |
+          curl -fsSL --retry 3 "$SDE_URL" -o "$RUNNER_TEMP/sde.tar.xz"
+          echo "$SDE_SHA256  $RUNNER_TEMP/sde.tar.xz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/sde"
+          tar -xJf "$RUNNER_TEMP/sde.tar.xz" -C "$RUNNER_TEMP/sde" --strip-components=1
+
+      - name: Test composites on emulated CPUs
+        if: matrix.name == 'linux-x64'
+        timeout-minutes: 10
+        run: |
+          # AVX2 only, AVX-512, VNNI, AMX
+          for cpu in hsw skx icx spr; do
+            for test in llm hnsw vq_linear; do
+              echo "::group::$test on $cpu"
+              "$RUNNER_TEMP/sde/sde64" "-$cpu" -- "build/ynnpack/composites/test/ynnpack_composites_${test}_test"
+              echo "::endgroup::"
+            done
+          done
+
       - name: Upload test results and build logs
         if: always()
         uses: actions/upload-artifact@v6
