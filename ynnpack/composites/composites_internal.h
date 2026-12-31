@@ -98,7 +98,7 @@ void arch_pack_symmetric_linear_tiles(int32_t bits, size_t n, size_t k, size_t r
 bool arch_quantize_symmetric_blocks_f32(int32_t bits, size_t m, size_t k, size_t block_size, float static_scale,
                                         const float* input, int8_t* quantized_input, float* input_scales,
                                         size_t block_start, size_t block_end);
-bool arch_symmetric_linear_f32(int32_t bits, size_t m, size_t n, size_t k, size_t block_size, float output_scale,
+void arch_symmetric_linear_f32(int32_t bits, size_t m, size_t n, size_t k, size_t block_size, float output_scale,
                                const void* packed_tiles, const int8_t* quantized_input, const float* input_scales,
                                float* output, size_t output_stride, size_t tile_start, size_t tile_end);
 #else
@@ -119,10 +119,8 @@ inline bool arch_quantize_symmetric_blocks_f32(int32_t, size_t, size_t, size_t, 
                                                size_t, size_t) {
     return false;
 }
-inline bool arch_symmetric_linear_f32(int32_t, size_t, size_t, size_t, size_t, float, const void*, const int8_t*,
-                                      const float*, float*, size_t, size_t, size_t) {
-    return false;
-}
+inline void arch_symmetric_linear_f32(int32_t, size_t, size_t, size_t, size_t, float, const void*, const int8_t*,
+                                      const float*, float*, size_t, size_t, size_t) {}
 #endif
 
 // --- hnsw_kernels variants (x86, neon) ---

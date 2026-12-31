@@ -118,12 +118,6 @@ void quantize_symmetric_blocks_f32(int32_t bits, size_t m, size_t k, size_t bloc
 void symmetric_linear_f32(int32_t bits, size_t m, size_t n, size_t k, size_t block_size, float output_scale,
                           const void* packed_tiles, const int8_t* quantized_input, const float* input_scales,
                           float* output, size_t output_stride, size_t tile_start, size_t tile_end);
-void portable_packed_linear_unpack_weights(int32_t bits, const uint8_t* raw, size_t n, size_t k, size_t row_bytes,
-                                           int8_t* out);
-void portable_packed_linear_decode_meta(const void* meta, bool is_fp16, size_t count, float* out);
-void portable_packed_linear_f32(size_t rows, size_t n, size_t k, size_t block_size, float input_scale,
-                                float output_scale, bool has_zero, const float* x, const int8_t* w, const float* scales,
-                                const float* zeros, float* y, size_t row_start, size_t row_end);
 
 struct dense_linear_plan {
     ynn_type a_type = ynn_type_invalid;

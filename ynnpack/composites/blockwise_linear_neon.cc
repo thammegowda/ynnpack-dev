@@ -1270,15 +1270,13 @@ bool arch_quantize_symmetric_blocks_f32(int32_t bits, size_t /*m*/, size_t k, si
     return true;
 }
 
-bool arch_symmetric_linear_f32(int32_t bits, size_t m, size_t n, size_t k, size_t block_size, float output_scale,
+void arch_symmetric_linear_f32(int32_t bits, size_t m, size_t n, size_t k, size_t block_size, float output_scale,
                                const void* packed_tiles, const int8_t* quantized_input, const float* input_scales,
                                float* output, size_t output_stride, size_t tile_start, size_t tile_end) {
-    if (!is_arch_supported(arch_flag::neondot)) return false;
     const size_t B = k / block_size;
     const size_t padded_block = symmetric_linear_padded_block(block_size);
     dispatch_symmetric_neon(bits, m, n, B, padded_block, output_scale, static_cast<const uint8_t*>(packed_tiles),
                             quantized_input, input_scales, output, output_stride, tile_start, tile_end);
-    return true;
 }
 
 } // namespace ynn::detail
