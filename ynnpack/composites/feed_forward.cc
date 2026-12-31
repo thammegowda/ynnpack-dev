@@ -65,15 +65,6 @@ ynn_status silu_gate_tiles_f32(size_t rows, size_t width, const float* input, fl
     return ynn_status_success;
 }
 
-ynn_status silu_gate_f32(size_t rows, size_t width, const float* input, float* output, size_t row_start,
-                         size_t row_end) {
-    row_end = std::min(row_end, rows);
-    if (row_start >= row_end || width == 0) return ynn_status_success;
-    constexpr size_t kChunk = 1024;
-    const size_t tiles_per_row = (width + kChunk - 1) / kChunk;
-    return silu_gate_tiles_f32(rows, width, input, output, row_start * tiles_per_row, row_end * tiles_per_row);
-}
-
 ynn_status gelu_gate_tiles_f32(size_t rows, size_t width, const float* input, float* output, size_t tile_start,
                                size_t tile_end) {
     static const auto tanh_kernel = get_unary_kernel(ynn_unary_tanh, ynn_type_fp32, ynn_type_fp32);
@@ -107,15 +98,6 @@ ynn_status gelu_gate_tiles_f32(size_t rows, size_t width, const float* input, fl
         }
     }
     return ynn_status_success;
-}
-
-ynn_status gelu_gate_f32(size_t rows, size_t width, const float* input, float* output, size_t row_start,
-                         size_t row_end) {
-    row_end = std::min(row_end, rows);
-    if (row_start >= row_end || width == 0) return ynn_status_success;
-    constexpr size_t kChunk = 1024;
-    const size_t tiles_per_row = (width + kChunk - 1) / kChunk;
-    return gelu_gate_tiles_f32(rows, width, input, output, row_start * tiles_per_row, row_end * tiles_per_row);
 }
 
 size_t gated_multiply_tile_count(size_t elements) {

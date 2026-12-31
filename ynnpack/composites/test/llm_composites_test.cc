@@ -88,8 +88,9 @@ TEST(LlmCompositesTest, GatedActivations) {
     }
     std::vector<float> silu_out(rows * width, 0.0f);
     std::vector<float> gelu_out(rows * width, 0.0f);
-    ASSERT_EQ(silu_gate_f32(rows, width, input.data(), silu_out.data(), 0, rows), ynn_status_success);
-    ASSERT_EQ(gelu_gate_f32(rows, width, input.data(), gelu_out.data(), 0, rows), ynn_status_success);
+    const size_t tiles = gated_activation_tile_count(rows, width);
+    ASSERT_EQ(silu_gate_tiles_f32(rows, width, input.data(), silu_out.data(), 0, tiles), ynn_status_success);
+    ASSERT_EQ(gelu_gate_tiles_f32(rows, width, input.data(), gelu_out.data(), 0, tiles), ynn_status_success);
 
     constexpr float kSqrt2OverPi = 0.79788456080286535588f;
     for (size_t r = 0; r < rows; ++r) {
@@ -289,8 +290,8 @@ TEST(LlmCompositesTest, BlockwiseLinearInt4AndInt8) {
                     std::vector<int8_t> act_q(M * K);
                     std::vector<float> act_s(M * B);
                     std::vector<float> act_b(use_bsum ? M * B : 0);
-                    quantize_blockwise_activations_f32(bits, M, K, block_size, use_bsum, x.data(), act_q.data(),
-                                                       act_s.data(), use_bsum ? act_b.data() : nullptr, 0, M);
+                    quantize_blockwise_blocks_f32(bits, M, K, block_size, use_bsum, x.data(), act_q.data(),
+                                                  act_s.data(), use_bsum ? act_b.data() : nullptr, 0, M * B);
                     std::vector<float> y(M * N, 0.0f);
                     blockwise_linear_f32(bits, M, N, K, block_size, has_zero, /*output_scale=*/0.0f, tiles_buf.data(),
                                          act_q.data(), act_s.data(), use_bsum ? act_b.data() : nullptr, y.data(), 0,

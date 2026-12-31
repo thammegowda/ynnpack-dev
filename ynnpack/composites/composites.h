@@ -95,9 +95,6 @@ size_t packed_blockwise_linear_size(int32_t bits, size_t n, size_t k, size_t blo
 void pack_blockwise_linear_tiles(int32_t bits, size_t n, size_t k, size_t block_size, const void* weights,
                                  const void* scales, bool scales_fp16, const void* zeros, bool zeros_fp16,
                                  size_t tile_start, size_t tile_end, void* packed_tiles);
-void quantize_blockwise_activations_f32(int32_t bits, size_t m, size_t k, size_t block_size, bool compute_bsum,
-                                        const float* input, int8_t* quantized_input, float* input_scales,
-                                        float* input_bsums, size_t row_start, size_t row_end);
 void quantize_blockwise_blocks_f32(int32_t bits, size_t m, size_t k, size_t block_size, bool compute_bsum,
                                    const float* input, int8_t* quantized_input, float* input_scales, float* input_bsums,
                                    size_t block_start, size_t block_end);
@@ -241,12 +238,8 @@ void broadcast_binary_i64(bool is_multiply, size_t rank, const size_t* out_shape
 void transpose_packed_subbyte_tile(int32_t bits, const uint8_t* source, size_t source_stride_bytes, size_t row_start,
                                    size_t row_count, size_t col_start, size_t col_count, uint8_t* destination);
 size_t gated_activation_tile_count(size_t rows, size_t width);
-ynn_status silu_gate_f32(size_t rows, size_t width, const float* input, float* output, size_t row_start,
-                         size_t row_end);
 ynn_status silu_gate_tiles_f32(size_t rows, size_t width, const float* input, float* output, size_t tile_start,
                                size_t tile_end);
-ynn_status gelu_gate_f32(size_t rows, size_t width, const float* input, float* output, size_t row_start,
-                         size_t row_end);
 ynn_status gelu_gate_tiles_f32(size_t rows, size_t width, const float* input, float* output, size_t tile_start,
                                size_t tile_end);
 size_t gated_multiply_tile_count(size_t elements);

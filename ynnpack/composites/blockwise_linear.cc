@@ -44,17 +44,6 @@ void quantize_blockwise_blocks_f32(int32_t bits, size_t m, size_t k, size_t bloc
                                                input_scales, input_bsums, block_start, block_end);
 }
 
-void quantize_blockwise_activations_f32(int32_t bits, size_t m, size_t k, size_t block_size, bool compute_bsum,
-                                        const float* input, int8_t* quantized_input, float* input_scales,
-                                        float* input_bsums, size_t row_start, size_t row_end) {
-    if (block_size == 0) return;
-    const size_t B = k / block_size;
-    row_end = std::min(row_end, m);
-    if (row_start >= row_end) return;
-    quantize_blockwise_blocks_f32(bits, m, k, block_size, compute_bsum, input, quantized_input, input_scales,
-                                  input_bsums, row_start * B, row_end * B);
-}
-
 void blockwise_linear_f32(int32_t bits, size_t m, size_t n, size_t k, size_t block_size, bool has_zero,
                           float output_scale, const void* packed_tiles, const int8_t* quantized_input,
                           const float* input_scales, const float* input_bsums, float* output, size_t tile_start,
