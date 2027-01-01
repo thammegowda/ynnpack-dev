@@ -35,7 +35,16 @@ float bf16_to_f32(uint16_t b) {
     return out;
 }
 
+TEST(HnswCompositesTest, BuildReportsUnsupportedCpu) {
+    if (is_hnsw_supported(0)) GTEST_SKIP() << "this CPU has SIMD kernels";
+    const std::vector<float> rows(8 * 4, 1.0f);
+    hnsw_graph graph;
+    EXPECT_EQ(build_hnsw_graph(rows.data(), /*vectors_bf16=*/false, 8, 4, {4, 8, 42}, &graph),
+              ynn_status_unsupported_parameter);
+}
+
 TEST(HnswCompositesTest, DenseDotMicrokernelsMatchScalar) {
+    if (!is_hnsw_supported(0)) GTEST_SKIP() << "no SIMD kernels for this CPU";
     for (const bool bf16 : {false, true}) {
         for (const size_t width : {size_t{4}, size_t{64}, size_t{67}, size_t{153}}) {
             std::mt19937 rng(123);
@@ -76,6 +85,7 @@ TEST(HnswCompositesTest, DenseDotMicrokernelsMatchScalar) {
 }
 
 TEST(HnswCompositesTest, DeterministicBuildAndThreadPoolParity) {
+    if (!is_hnsw_supported(0)) GTEST_SKIP() << "no SIMD kernels for this CPU";
     constexpr size_t rows = 256, width = 67, k = 8;
     std::mt19937 rng(17);
     std::vector<float> values(rows * width);
@@ -152,6 +162,7 @@ TEST(HnswCompositesTest, DeterministicBuildAndThreadPoolParity) {
 }
 
 TEST(HnswCompositesTest, QuantizedSearchMatchesSlices4AndScalar) {
+    if (!is_hnsw_supported(4)) GTEST_SKIP() << "no SIMD kernels for this CPU";
     constexpr size_t rows = 16, width = 128, group = 32, blocks = width / group;
     std::mt19937 rng(29);
     std::vector<uint8_t> packed(rows * width / 2, 0);

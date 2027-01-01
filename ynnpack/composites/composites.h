@@ -11,6 +11,7 @@
 #include <new>
 
 #include "ynnpack/composites/hnsw.h"
+#include "ynnpack/composites/vq_linear.h"
 #include "ynnpack/include/ynnpack.h"
 
 namespace ynn {
@@ -41,6 +42,11 @@ struct quantized_attention_f32_params {
     float scale;
     blockwise_quantization_f32_params key_quantization;
     blockwise_quantization_f32_params value_quantization;
+    // Causal attention ignores the mask: query i sees cache slots up to query_positions[i] (required), and only the
+    // last causal_window of them when nonzero.
+    bool causal = false;
+    size_t causal_window = 0;
+    const int32_t* query_positions = nullptr;
 };
 
 size_t quantized_attention_f32_scratch_size(const quantized_attention_f32_params& params);
@@ -64,13 +70,23 @@ struct attention_f32_params {
     size_t mask_query_stride;
     size_t mask_key_stride;
     float scale;
+    // Same meaning as in quantized_attention_f32_params.
+    bool causal = false;
+    size_t causal_window = 0;
+    const int32_t* query_positions = nullptr;
+    // Cache element format: F32 by default; BF16 when kv_bf16 is true; INT8 with per-row F32 scales
+    // ([rows, key_value_heads * head_dim / scale_group]) when key_scales/value_scales are set.
+    const float* key_scales = nullptr;
+    const float* value_scales = nullptr;
+    size_t scale_group = 0;
+    bool kv_bf16 = false;
 };
 
 size_t attention_f32_work_items(const attention_f32_params& params);
 size_t attention_f32_scratch_size(const attention_f32_params& params);
-void attention_f32(const attention_f32_params& params, const float* query, const float* key, const float* value,
+void attention_f32(const attention_f32_params& params, const float* query, const void* key, const void* value,
                    const float* mask, float* output, size_t item_start, size_t item_end, float* scratch);
-void attention_prefill_f32(const attention_f32_params& params, const float* query, const float* key, const float* value,
+void attention_prefill_f32(const attention_f32_params& params, const float* query, const void* key, const void* value,
                            const float* mask, float* output);
 
 bool is_blockwise_linear_supported(int32_t bits);
@@ -79,9 +95,6 @@ size_t packed_blockwise_linear_size(int32_t bits, size_t n, size_t k, size_t blo
 void pack_blockwise_linear_tiles(int32_t bits, size_t n, size_t k, size_t block_size, const void* weights,
                                  const void* scales, bool scales_fp16, const void* zeros, bool zeros_fp16,
                                  size_t tile_start, size_t tile_end, void* packed_tiles);
-void quantize_blockwise_activations_f32(int32_t bits, size_t m, size_t k, size_t block_size, bool compute_bsum,
-                                        const float* input, int8_t* quantized_input, float* input_scales,
-                                        float* input_bsums, size_t row_start, size_t row_end);
 void quantize_blockwise_blocks_f32(int32_t bits, size_t m, size_t k, size_t block_size, bool compute_bsum,
                                    const float* input, int8_t* quantized_input, float* input_scales, float* input_bsums,
                                    size_t block_start, size_t block_end);
@@ -102,12 +115,6 @@ void quantize_symmetric_blocks_f32(int32_t bits, size_t m, size_t k, size_t bloc
 void symmetric_linear_f32(int32_t bits, size_t m, size_t n, size_t k, size_t block_size, float output_scale,
                           const void* packed_tiles, const int8_t* quantized_input, const float* input_scales,
                           float* output, size_t output_stride, size_t tile_start, size_t tile_end);
-void portable_packed_linear_unpack_weights(int32_t bits, const uint8_t* raw, size_t n, size_t k, size_t row_bytes,
-                                           int8_t* out);
-void portable_packed_linear_decode_meta(const void* meta, bool is_fp16, size_t count, float* out);
-void portable_packed_linear_f32(size_t rows, size_t n, size_t k, size_t block_size, float input_scale,
-                                float output_scale, bool has_zero, const float* x, const int8_t* w, const float* scales,
-                                const float* zeros, float* y, size_t row_start, size_t row_end);
 
 struct dense_linear_plan {
     ynn_type a_type = ynn_type_invalid;
@@ -231,12 +238,8 @@ void broadcast_binary_i64(bool is_multiply, size_t rank, const size_t* out_shape
 void transpose_packed_subbyte_tile(int32_t bits, const uint8_t* source, size_t source_stride_bytes, size_t row_start,
                                    size_t row_count, size_t col_start, size_t col_count, uint8_t* destination);
 size_t gated_activation_tile_count(size_t rows, size_t width);
-ynn_status silu_gate_f32(size_t rows, size_t width, const float* input, float* output, size_t row_start,
-                         size_t row_end);
 ynn_status silu_gate_tiles_f32(size_t rows, size_t width, const float* input, float* output, size_t tile_start,
                                size_t tile_end);
-ynn_status gelu_gate_f32(size_t rows, size_t width, const float* input, float* output, size_t row_start,
-                         size_t row_end);
 ynn_status gelu_gate_tiles_f32(size_t rows, size_t width, const float* input, float* output, size_t tile_start,
                                size_t tile_end);
 size_t gated_multiply_tile_count(size_t elements);

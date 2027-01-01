@@ -93,6 +93,11 @@ struct hnsw_search_index {
 using hnsw_progress_fn = std::function<void(size_t completed, size_t total)>;
 using hnsw_parallel_for_fn = std::function<bool(size_t task_count, std::function<void(size_t)> body)>;
 
+/// Whether this CPU has SIMD kernels to build or search an index of `bits`-bit rows, where 0 means FP32 or BF16. The
+/// functions below that take rows or an index need it: building and preparing return ynn_status_unsupported_parameter
+/// otherwise.
+bool is_hnsw_supported(int32_t bits) noexcept;
+
 // Low-level HNSW distance & quantized-slice microkernels.
 hnsw_dot_kernels get_hnsw_dot_kernels(bool bf16) noexcept;
 float hnsw_weight_element_f32(const void* row, size_t column, bool bf16) noexcept;

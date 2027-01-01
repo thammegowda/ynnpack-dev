@@ -561,9 +561,13 @@ void arch_select_hnsw_dot_kernels(bool bf16, hnsw_dot_kernels& kernels) noexcept
 
 bool arch_hnsw_interleave_int4() noexcept { return has_arm64_dotprod_fp16(); }
 
-bool arch_hnsw_quantized_slice_dot(const uint8_t* slice_ptr, size_t width, int32_t bits, int32_t group_size,
-                                   bool scale_fp16, bool zero_fp16, bool has_zero, const int8_t* q_i8,
-                                   const float* q_scale, const float* q_bsum, float* out_score) noexcept {
+bool arch_is_hnsw_quantized_supported(int32_t bits) noexcept {
+    return (bits == 2 || bits == 4 || bits == 8) && has_arm64_dotprod();
+}
+
+float arch_hnsw_quantized_slice_dot(const uint8_t* slice_ptr, size_t width, int32_t bits, int32_t group_size,
+                                    bool scale_fp16, bool zero_fp16, bool has_zero, const int8_t* q_i8,
+                                    const float* q_scale, const float* q_bsum) noexcept {
     const size_t G = static_cast<size_t>(group_size);
     const size_t B = width / G;
     const size_t row_bytes = width / (8u / static_cast<size_t>(bits));
@@ -574,25 +578,20 @@ bool arch_hnsw_quantized_slice_dot(const uint8_t* slice_ptr, size_t width, int32
     if (bits == 4 && B % 4 == 0 && has_arm64_dotprod_fp16()) {
         const size_t chunks = G / 32;
         if (!has_zero) {
-            *out_score =
-                scale_fp16
-                    ? quantized_slice_dot_int4_neon<true, false, false>(slice_ptr, B, chunks, q_i8, q_scale, q_bsum)
-                    : quantized_slice_dot_int4_neon<false, false, false>(slice_ptr, B, chunks, q_i8, q_scale, q_bsum);
+            return scale_fp16
+                       ? quantized_slice_dot_int4_neon<true, false, false>(slice_ptr, B, chunks, q_i8, q_scale, q_bsum)
+                       : quantized_slice_dot_int4_neon<false, false, false>(slice_ptr, B, chunks, q_i8, q_scale,
+                                                                            q_bsum);
         } else if (scale_fp16) {
-            *out_score =
-                zero_fp16
-                    ? quantized_slice_dot_int4_neon<true, true, true>(slice_ptr, B, chunks, q_i8, q_scale, q_bsum)
-                    : quantized_slice_dot_int4_neon<true, true, false>(slice_ptr, B, chunks, q_i8, q_scale, q_bsum);
+            return zero_fp16
+                       ? quantized_slice_dot_int4_neon<true, true, true>(slice_ptr, B, chunks, q_i8, q_scale, q_bsum)
+                       : quantized_slice_dot_int4_neon<true, true, false>(slice_ptr, B, chunks, q_i8, q_scale, q_bsum);
         } else {
-            *out_score =
-                zero_fp16
-                    ? quantized_slice_dot_int4_neon<false, true, true>(slice_ptr, B, chunks, q_i8, q_scale, q_bsum)
-                    : quantized_slice_dot_int4_neon<false, true, false>(slice_ptr, B, chunks, q_i8, q_scale, q_bsum);
+            return zero_fp16
+                       ? quantized_slice_dot_int4_neon<false, true, true>(slice_ptr, B, chunks, q_i8, q_scale, q_bsum)
+                       : quantized_slice_dot_int4_neon<false, true, false>(slice_ptr, B, chunks, q_i8, q_scale, q_bsum);
         }
-        return true;
     }
-
-    if (!has_arm64_dotprod() || (bits != 8 && bits != 4 && bits != 2)) return false;
 
     float score = 0.0f;
     if (bits == 8) {
@@ -624,8 +623,7 @@ bool arch_hnsw_quantized_slice_dot(const uint8_t* slice_ptr, size_t width, int32
             score += static_cast<float>(dot_i32) * (q_scale[b] * hnsw_read_meta(scale_ptr, scale_fp16, b));
         }
     }
-    *out_score = score;
-    return true;
+    return score;
 }
 
 bool arch_hnsw_quantized_slices4_dot(const uint8_t* s0, const uint8_t* s1, const uint8_t* s2, const uint8_t* s3,

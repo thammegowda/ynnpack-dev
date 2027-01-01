@@ -6,6 +6,7 @@
 #ifndef XNNPACK_YNNPACK_COMPOSITES_COMPOSITES_INTERNAL_H_
 #define XNNPACK_YNNPACK_COMPOSITES_COMPOSITES_INTERNAL_H_
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -23,6 +24,7 @@
 #if defined(YNN_COMPOSITES_X86)
 #define YNN_X86_TARGET_AVX2_FMA __attribute__((target("avx2,fma")))
 #define YNN_X86_TARGET_AVX512 __attribute__((target("avx512f,avx512bw,avx512vl,fma")))
+#define YNN_X86_TARGET_AVX512_F16C __attribute__((target("avx512f,avx512bw,avx512vl,avx512dq,fma,f16c")))
 #define YNN_X86_TARGET_VNNI __attribute__((target("avx512f,avx512bw,avx512vl,avx512dq,avx512vnni,fma,f16c")))
 #define YNN_X86_TARGET_AMX \
     __attribute__((target("avx512f,avx512bw,avx512vl,avx512dq,avx512vnni,fma,f16c,amx-tile,amx-int8")))
@@ -64,6 +66,16 @@ inline void prefetch_l1(const void* ptr) noexcept {
 #endif
 }
 
+// Visible keys [*begin, *end) within [0, keys) for a query at absolute position `query_position`, where key k is cache
+// slot key_start + k. A positive window keeps only the last `window` positions.
+inline void causal_key_range(size_t key_start, size_t keys, int32_t query_position, size_t window, size_t* begin,
+                             size_t* end) noexcept {
+    const int64_t last = static_cast<int64_t>(query_position) - static_cast<int64_t>(key_start);
+    *end = last < 0 ? 0 : std::min(keys, static_cast<size_t>(last) + 1);
+    *begin =
+        window > 0 && last >= static_cast<int64_t>(window) ? std::min(*end, static_cast<size_t>(last) + 1 - window) : 0;
+}
+
 // --- blockwise_linear variants (x86, neon) ---
 #if defined(YNN_COMPOSITES_X86) || defined(YNN_COMPOSITES_NEON)
 bool arch_is_blockwise_linear_supported(int32_t bits) noexcept;
@@ -84,10 +96,10 @@ size_t arch_packed_symmetric_linear_size(int32_t bits, size_t n, size_t k, size_
 void arch_pack_symmetric_linear_tiles(int32_t bits, size_t n, size_t k, size_t row_offset, size_t block_size,
                                       const void* weights, const void* scales, bool scales_fp16, size_t tile_start,
                                       size_t tile_end, void* packed_tiles);
-bool arch_quantize_symmetric_blocks_f32(int32_t bits, size_t m, size_t k, size_t block_size, float static_scale,
+void arch_quantize_symmetric_blocks_f32(int32_t bits, size_t m, size_t k, size_t block_size, float static_scale,
                                         const float* input, int8_t* quantized_input, float* input_scales,
                                         size_t block_start, size_t block_end);
-bool arch_symmetric_linear_f32(int32_t bits, size_t m, size_t n, size_t k, size_t block_size, float output_scale,
+void arch_symmetric_linear_f32(int32_t bits, size_t m, size_t n, size_t k, size_t block_size, float output_scale,
                                const void* packed_tiles, const int8_t* quantized_input, const float* input_scales,
                                float* output, size_t output_stride, size_t tile_start, size_t tile_end);
 #else
@@ -104,14 +116,10 @@ inline bool arch_is_symmetric_linear_supported(int32_t) noexcept { return false;
 inline size_t arch_packed_symmetric_linear_size(int32_t, size_t, size_t, size_t) noexcept { return 0; }
 inline void arch_pack_symmetric_linear_tiles(int32_t, size_t, size_t, size_t, size_t, const void*, const void*, bool,
                                              size_t, size_t, void*) {}
-inline bool arch_quantize_symmetric_blocks_f32(int32_t, size_t, size_t, size_t, float, const float*, int8_t*, float*,
-                                               size_t, size_t) {
-    return false;
-}
-inline bool arch_symmetric_linear_f32(int32_t, size_t, size_t, size_t, size_t, float, const void*, const int8_t*,
-                                      const float*, float*, size_t, size_t, size_t) {
-    return false;
-}
+inline void arch_quantize_symmetric_blocks_f32(int32_t, size_t, size_t, size_t, float, const float*, int8_t*, float*,
+                                               size_t, size_t) {}
+inline void arch_symmetric_linear_f32(int32_t, size_t, size_t, size_t, size_t, float, const void*, const int8_t*,
+                                      const float*, float*, size_t, size_t, size_t) {}
 #endif
 
 // --- hnsw_kernels variants (x86, neon) ---
@@ -141,9 +149,11 @@ inline float hnsw_read_meta(const uint8_t* base, bool f16, size_t idx) noexcept 
 #if defined(YNN_COMPOSITES_X86) || defined(YNN_COMPOSITES_NEON)
 void arch_select_hnsw_dot_kernels(bool bf16, hnsw_dot_kernels& kernels) noexcept;
 bool arch_hnsw_interleave_int4() noexcept;
-bool arch_hnsw_quantized_slice_dot(const uint8_t* slice_ptr, size_t width, int32_t bits, int32_t group_size,
-                                   bool scale_fp16, bool zero_fp16, bool has_zero, const int8_t* q_i8,
-                                   const float* q_scale, const float* q_bsum, float* out_score) noexcept;
+bool arch_is_hnsw_quantized_supported(int32_t bits) noexcept;
+float arch_hnsw_quantized_slice_dot(const uint8_t* slice_ptr, size_t width, int32_t bits, int32_t group_size,
+                                    bool scale_fp16, bool zero_fp16, bool has_zero, const int8_t* q_i8,
+                                    const float* q_scale, const float* q_bsum) noexcept;
+/// Returns false when the format has no four-row kernel; score the rows one at a time instead.
 bool arch_hnsw_quantized_slices4_dot(const uint8_t* s0, const uint8_t* s1, const uint8_t* s2, const uint8_t* s3,
                                      size_t width, int32_t bits, int32_t group_size, bool scale_fp16, bool zero_fp16,
                                      bool has_zero, const int8_t* q_i8, const float* q_scale, const float* q_bsum,
@@ -151,9 +161,10 @@ bool arch_hnsw_quantized_slices4_dot(const uint8_t* s0, const uint8_t* s1, const
 #else
 inline void arch_select_hnsw_dot_kernels(bool, hnsw_dot_kernels&) noexcept {}
 inline bool arch_hnsw_interleave_int4() noexcept { return false; }
-inline bool arch_hnsw_quantized_slice_dot(const uint8_t*, size_t, int32_t, int32_t, bool, bool, bool, const int8_t*,
-                                          const float*, const float*, float*) noexcept {
-    return false;
+inline bool arch_is_hnsw_quantized_supported(int32_t) noexcept { return false; }
+inline float arch_hnsw_quantized_slice_dot(const uint8_t*, size_t, int32_t, int32_t, bool, bool, bool, const int8_t*,
+                                           const float*, const float*) noexcept {
+    return 0.0f;
 }
 inline bool arch_hnsw_quantized_slices4_dot(const uint8_t*, const uint8_t*, const uint8_t*, const uint8_t*, size_t,
                                             int32_t, int32_t, bool, bool, bool, const int8_t*, const float*,
@@ -255,6 +266,10 @@ size_t arch_accumulate_i8_value_f32(size_t size, const int8_t* value, int32_t ze
                                     float* output) noexcept;
 bool arch_dot_f32_lanes8(const float* left, const float* right, size_t count, float* out_sum) noexcept;
 size_t arch_accumulate_weighted_f32(float* dst, const float* src, float weight, size_t count) noexcept;
+bool arch_dot_f32_i8_grouped(const float* query, const int8_t* key, const float* scales, size_t group, size_t count,
+                             float* out_sum) noexcept;
+bool arch_dot_f32_bf16(const float* query, const uint16_t* key, size_t count, float* out_sum) noexcept;
+size_t arch_accumulate_bf16_value_f32(size_t size, const uint16_t* value, float weight, float* output) noexcept;
 #else
 inline bool arch_accumulate_grouped_value(size_t, const int8_t*, int32_t, float, const float*, size_t, size_t, float*,
                                           size_t) noexcept {
@@ -271,6 +286,11 @@ inline size_t arch_scale_f32(size_t, float, float*) noexcept { return 0; }
 inline size_t arch_accumulate_i8_value_f32(size_t, const int8_t*, int32_t, float, float, float*) noexcept { return 0; }
 inline bool arch_dot_f32_lanes8(const float*, const float*, size_t, float*) noexcept { return false; }
 inline size_t arch_accumulate_weighted_f32(float*, const float*, float, size_t) noexcept { return 0; }
+inline bool arch_dot_f32_i8_grouped(const float*, const int8_t*, const float*, size_t, size_t, float*) noexcept {
+    return false;
+}
+inline bool arch_dot_f32_bf16(const float*, const uint16_t*, size_t, float*) noexcept { return false; }
+inline size_t arch_accumulate_bf16_value_f32(size_t, const uint16_t*, float, float*) noexcept { return 0; }
 #endif
 
 #if defined(YNN_COMPOSITES_ACCELERATE)

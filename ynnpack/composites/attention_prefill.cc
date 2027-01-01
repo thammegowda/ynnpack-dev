@@ -55,6 +55,7 @@ void quantized_attention_prefill_f32(const quantized_attention_f32_params& param
         params.key_value_heads == 0 || params.query_heads % params.key_value_heads != 0) {
         return;
     }
+    if (params.causal) mask = nullptr;
     const auto exp_kernel = get_unary_kernel(ynn_unary_exp, ynn_type_fp32, ynn_type_fp32);
     const auto sum_kernel = get_sum_kernel(ynn_type_fp32, ynn_type_fp32).k1;
     if (exp_kernel == nullptr || sum_kernel == nullptr) {
@@ -93,10 +94,16 @@ void quantized_attention_prefill_f32(const quantized_attention_f32_params& param
         const size_t batch = query_row / params.query_length;
         const size_t key_batch = params.key_batch_stride == 0 ? 0 : batch;
         const size_t first_query_head = key_value_head * heads_per_group;
-        const size_t key_base = key_batch * params.key_batch_stride + key_value_head * params.head_dim;
+        size_t key_base = key_batch * params.key_batch_stride + key_value_head * params.head_dim;
 
         size_t active_keys = params.key_length;
-        if (mask != nullptr && params.mask_head_stride == 0) {
+        if (params.causal) {
+            size_t first = 0;
+            detail::causal_key_range(params.key_start, params.key_length, params.query_positions[query_index],
+                                     params.causal_window, &first, &active_keys);
+            key_base += first * key_sequence_stride;
+            active_keys -= first;
+        } else if (mask != nullptr && params.mask_head_stride == 0) {
             const float* row_mask = mask + batch * params.mask_batch_stride + query_index * params.mask_query_stride;
             while (active_keys > 0 && row_mask[(active_keys - 1) * params.mask_key_stride] <= -1e8f) {
                 --active_keys;

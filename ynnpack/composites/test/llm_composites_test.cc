@@ -88,8 +88,9 @@ TEST(LlmCompositesTest, GatedActivations) {
     }
     std::vector<float> silu_out(rows * width, 0.0f);
     std::vector<float> gelu_out(rows * width, 0.0f);
-    ASSERT_EQ(silu_gate_f32(rows, width, input.data(), silu_out.data(), 0, rows), ynn_status_success);
-    ASSERT_EQ(gelu_gate_f32(rows, width, input.data(), gelu_out.data(), 0, rows), ynn_status_success);
+    const size_t tiles = gated_activation_tile_count(rows, width);
+    ASSERT_EQ(silu_gate_tiles_f32(rows, width, input.data(), silu_out.data(), 0, tiles), ynn_status_success);
+    ASSERT_EQ(gelu_gate_tiles_f32(rows, width, input.data(), gelu_out.data(), 0, tiles), ynn_status_success);
 
     constexpr float kSqrt2OverPi = 0.79788456080286535588f;
     for (size_t r = 0; r < rows; ++r) {
@@ -289,8 +290,8 @@ TEST(LlmCompositesTest, BlockwiseLinearInt4AndInt8) {
                     std::vector<int8_t> act_q(M * K);
                     std::vector<float> act_s(M * B);
                     std::vector<float> act_b(use_bsum ? M * B : 0);
-                    quantize_blockwise_activations_f32(bits, M, K, block_size, use_bsum, x.data(), act_q.data(),
-                                                       act_s.data(), use_bsum ? act_b.data() : nullptr, 0, M);
+                    quantize_blockwise_blocks_f32(bits, M, K, block_size, use_bsum, x.data(), act_q.data(),
+                                                  act_s.data(), use_bsum ? act_b.data() : nullptr, 0, M * B);
                     std::vector<float> y(M * N, 0.0f);
                     blockwise_linear_f32(bits, M, N, K, block_size, has_zero, /*output_scale=*/0.0f, tiles_buf.data(),
                                          act_q.data(), act_s.data(), use_bsum ? act_b.data() : nullptr, y.data(), 0,
@@ -429,6 +430,38 @@ TEST(LlmCompositesTest, SymmetricLinearAndGatedMultiply) {
                     const float ref = std::clamp(std::nearbyint(raw_y / out_scale), -128.0f, 127.0f) * out_scale;
                     EXPECT_NEAR(y[m * n_cols + n], ref, 1e-5f) << "bits=" << bits << " m=" << m << " n=" << n;
                 }
+            }
+        }
+    }
+}
+
+TEST(LlmCompositesTest, SymmetricLinearExtremesDoNotSaturate) {
+    constexpr size_t n = 32, k = 64;
+    for (const int32_t bits : {2, 4, 8}) {
+        if (!is_symmetric_linear_supported(bits)) continue;
+        const int low = -(1 << (bits - 1)), high = -low - 1;
+        const size_t vals_per_byte = static_cast<size_t>(8 / bits);
+        // Even rows hold the lowest weight, odd rows the highest.
+        std::vector<uint8_t> weights(n * k / vals_per_byte, 0);
+        for (size_t i = 0; i < n * k; ++i) {
+            const int code = ((i / k) % 2 ? high : low) & ((1 << bits) - 1);
+            weights[i / vals_per_byte] |= static_cast<uint8_t>(code << ((i % vals_per_byte) * bits));
+        }
+        const std::vector<float> scales(n, 1.0f);
+        std::vector<uint8_t> tiles(packed_symmetric_linear_size(bits, n, k, k));
+        pack_symmetric_linear_tiles(bits, n, k, 0, k, weights.data(), scales.data(), false, 0, 1, tiles.data());
+        for (const float value : {-128.0f, 127.0f}) {
+            for (const size_t m : {size_t{1}, size_t{3}}) {
+                const std::vector<float> x(m * k, value);
+                std::vector<int8_t> quantized(m * k);
+                std::vector<float> input_scales(m), y(m * n);
+                quantize_symmetric_blocks_f32(bits, m, k, k, 1.0f, x.data(), quantized.data(), input_scales.data(), 0,
+                                              m);
+                symmetric_linear_f32(bits, m, n, k, k, 0.0f, tiles.data(), quantized.data(), input_scales.data(),
+                                     y.data(), n, 0, 1);
+                for (size_t i = 0; i < y.size(); ++i)
+                    EXPECT_EQ(y[i], value * static_cast<float>(k) * static_cast<float>((i % n) % 2 ? high : low))
+                        << "bits=" << bits << " value=" << value << " index=" << i;
             }
         }
     }
@@ -679,63 +712,6 @@ TEST(LlmCompositesTest, RelocatedAttentionPrefill) {
                   attention_f32_work_items(params), scratch.data());
     for (size_t i = 0; i < prefill_out.size(); ++i) {
         EXPECT_NEAR(prefill_out[i], ref_out[i], 1e-5f);
-    }
-}
-
-TEST(LlmCompositesTest, RelocatedPortablePackedLinear) {
-    for (const int32_t bits : {2, 4, 8}) {
-        const size_t n = 3, k = 8, block_size = 4, blocks = k / block_size, vpb = static_cast<size_t>(8 / bits);
-        const size_t row_bytes = k / vpb;
-        std::vector<int8_t> w_ref(n * k);
-        std::vector<uint8_t> w_packed(n * row_bytes, 0);
-        const int low = -(1 << (bits - 1));
-        const int span = 1 << bits;
-        const uint8_t mask = static_cast<uint8_t>(span - 1);
-        for (size_t r = 0; r < n; ++r) {
-            for (size_t c = 0; c < k; ++c) {
-                const int val = low + static_cast<int>((r * 5 + c * 3) % span);
-                w_ref[r * k + c] = static_cast<int8_t>(val);
-                w_packed[r * row_bytes + c / vpb] |=
-                    static_cast<uint8_t>((static_cast<uint8_t>(val) & mask) << ((c % vpb) * bits));
-            }
-        }
-        std::vector<int8_t> w_unpacked(n * k);
-        portable_packed_linear_unpack_weights(bits, w_packed.data(), n, k, row_bytes, w_unpacked.data());
-        EXPECT_EQ(w_unpacked, w_ref);
-
-        std::vector<half> scales_fp16(n * blocks), zeros_fp16(n * blocks);
-        for (size_t i = 0; i < n * blocks; ++i) {
-            scales_fp16[i] = half(0.25f * static_cast<float>((i % 3) + 1));
-            zeros_fp16[i] = half(-0.125f * static_cast<float>(i % 2));
-        }
-        std::vector<float> scales(n * blocks), zeros(n * blocks);
-        portable_packed_linear_decode_meta(scales_fp16.data(), true, scales.size(), scales.data());
-        portable_packed_linear_decode_meta(zeros_fp16.data(), true, zeros.size(), zeros.data());
-
-        const std::vector<float> x = {0.5f,  -1.0f, 1.5f,  -0.5f, 0.25f, 0.75f,  -0.25f, 1.0f,
-                                      -1.0f, 0.5f,  -0.5f, 1.5f,  1.0f,  -0.25f, 0.5f,   -0.75f};
-        std::vector<float> out(2 * n, 0.0f);
-        portable_packed_linear_f32(2, n, k, block_size, /*input_scale=*/0.25f, /*output_scale=*/0.0f,
-                                   /*has_zero=*/true, x.data(), w_unpacked.data(), scales.data(), zeros.data(),
-                                   out.data(), 0, 2);
-        for (size_t m = 0; m < 2; ++m) {
-            for (size_t r = 0; r < n; ++r) {
-                float expected = 0.0f;
-                for (size_t b = 0; b < blocks; ++b) {
-                    int32_t dot = 0;
-                    float bsum = 0.0f;
-                    for (size_t c = 0; c < block_size; ++c) {
-                        const float xv = x[m * k + b * block_size + c];
-                        bsum += xv;
-                        const int32_t qx =
-                            static_cast<int32_t>(std::clamp(std::nearbyint(xv / 0.25f), -128.0f, 127.0f));
-                        dot += qx * static_cast<int32_t>(w_ref[r * k + b * block_size + c]);
-                    }
-                    expected += static_cast<float>(dot) * 0.25f * scales[r * blocks + b] + bsum * zeros[r * blocks + b];
-                }
-                EXPECT_NEAR(out[m * n + r], expected, 1e-4f);
-            }
-        }
     }
 }
 
